@@ -1,7 +1,8 @@
 # 多媒体能力（RGA / VPU / NPU / 摄像头 3A）
 
-状态（2026-12-26）：**计划书阶段 1 —— 只实现了 RGA**（rk3588 与 rk356x；rk3576 阶段 5 补）。
-VPU、NPU、摄像头 3A 在后续阶段（见 [multimedia-adaptation-plan.md](multimedia-adaptation-plan.md)）。
+状态（2026-12-26）：**计划书阶段 1–4 已在 rk356x 上落地**——RGA、VPU、NPU、摄像头 3A 四个模块
+都有用户态包、构建期自证和板卡分层自检。rk3588 目前只有 RGA（vpu/npu/camera 的包待补）；
+rk3576 在阶段 5 补齐。路线图见 [multimedia-adaptation-plan.md](multimedia-adaptation-plan.md)。
 
 ## 开关与构建
 
@@ -10,27 +11,41 @@ VPU、NPU、摄像头 3A 在后续阶段（见 [multimedia-adaptation-plan.md](m
 | `MEDIA_STACK` | 装什么 | 当前状态 |
 |---|---|---|
 | `none`（默认） | 不装 | 可用 |
-| `rga` | `packages/media/<SOC>/rga/*.deb`（librga2 + librga-dev） | rk3588 / rk356x 已实现（rk3576 阶段 5） |
-| `vpu` / `npu` / `camera` | — | 阶段 2–4 |
-| `all` | 等价 `rga vpu npu camera` | 同上（当前会因缺包报错） |
-
-`camera` 会隐含补上 `rga`。可以空格分隔多个模块，例如 `MEDIA_STACK="rga vpu"`。
+| `rga` | `librga2` + `librga-dev` | rk3588 / rk356x 已实现 |
+| `vpu` | `librockchip-mpp1/-dev/vpu0` + `rockchip-mpp-demos` + `gstreamer1.0-rockchip1` | rk356x 已实现 |
+| `npu` | `rknpu2.tar`（`librknnrt` + `rknn_common_test` + 模型） | rk356x 已实现 |
+| `camera` | `camera-engine-rkaiq`（6.9.0）+ IQ 文件；隐含 `rga` | rk356x 已实现 |
+| `all` | 等价 `rga vpu npu camera` | rk356x 可用（rk3588 会因缺包报错） |
 
 ```bash
-# Docker
-SOC=rk3588 MEDIA_STACK=rga bash build/docker/build.sh
+# 一次装全四个模块（rk356x）
+SOC=rk356x MEDIA_STACK=all bash build/docker/build.sh
+SOC=rk356x MEDIA_STACK=all INCREMENTAL=1 bash scripts/build-rootfs.sh
 
-# 裸机 / 增量
-sudo SOC=rk3588 MEDIA_STACK=rga INCREMENTAL=1 bash scripts/build-rootfs.sh
+# 只装某几个
+SOC=rk356x MEDIA_STACK="rga vpu" bash build/docker/build.sh
 ```
 
-构建脚本在「阶段 2.6（多媒体能力栈）」处理：把 `packages/media/<SOC>/<module>/*.deb`
-拷进 chroot 用 `apt-get install` 安装（不吞失败），并做构建期自证：
+## 阶段 2.6 做了什么
 
-- `librga2` 已安装且版本为 2.x；`ldconfig -p` 可见 `librga.so`；`ldd` 无 `not found`；
-- 任一项不过 → `[media][FATAL]` 并中止构建。
+`scripts/build-rootfs.sh` 的「阶段 2.6」按 `MEDIA_STACK` 从 `packages/media/<SOC>/<module>/` 取包：
 
-改动过 `build-rootfs.sh` 的该段命令后需要清指纹才会重跑：
+- `*.deb`：拷进 chroot，用 `apt-get install` 安装（解依赖，失败会报出来，不再 `dpkg -i || true` 吞错）
+- `*.tar`：解包到 rootfs 的 `/`（`rknpu2.tar` → `/usr/lib/librknnrt.so`、`/usr/bin/rknn_common_test`、`/usr/share/model/*`）
+- `camera` 模块：从 Kali 源装 `v4l-utils`（`v4l2-ctl`/`media-ctl`）与 `psmisc`（`rkaiq_3A.sh` 的 `killall`），
+  `systemctl enable rkaiq_3A.service`（deb 已带 `sysinit.target.wants` 软链，这步是兜底）
+- `vpu` 模块：从 Kali 源装 `gstreamer1.0-tools`（`gst-launch-1.0` / `gst-inspect-1.0`，Kali 基础镜像没预装）
+
+构建期自证（任一 FATAL 项不过就中止，不产出"半套"镜像）：
+
+| 模块 | 检查 |
+|---|---|
+| rga | `librga2` 版本 2.x；`ldconfig -p` 有 `librga.so`；`ldd` 无 `not found` |
+| vpu | `librockchip-mpp1` 1.x；`ldconfig` 有 `librockchip_mpp.so`；`ldd` 无缺失；`mpi_info_test`/`mpi_dec_test`/`mpi_enc_test` 在位；`libgstrockchipmpp.so` 在位；`gst-inspect-1.0 rockchipmpp` 可加载（失败只 WARN） |
+| npu | `/usr/lib/librknnrt.so` 在位且 `ldd` 无缺失；`rknn_common_test` 可执行；`/usr/share/model/<SoC>/mobilenet_v1.rknn` 在位 |
+| camera | `camera-engine-rkaiq` 已装；`rkaiq_3A_server` 可执行；`/etc/iqfiles/*.json` 数量 > 0（且有 `imx415_*.json`）；`ldconfig` 有 `librkaiq.so`；`ldd` 无缺失；`rkaiq_3A.service` 已 enable；`v4l2-ctl`/`media-ctl` 在位（缺只 WARN） |
+
+改了 `build-rootfs.sh` 该段命令后要清指纹才会重跑：
 
 ```bash
 rm -f build/.build-state/stages/media.done build/.build-state/stages/media.fp
@@ -39,52 +54,96 @@ rm -f build/.build-state/stages/media.done build/.build-state/stages/media.fp
 ## 板上自检：`scripts/check-media.sh`
 
 ```bash
-sudo bash scripts/check-media.sh                  # 全部模块（目前只有 rga）
-sudo bash scripts/check-media.sh --module rga     # 只查 RGA
-sudo bash scripts/check-media.sh --no-test        # 只做静态检查
+sudo bash scripts/check-media.sh                    # 全部模块（未装的只告警跳过）
+sudo bash scripts/check-media.sh --module rga       # 只查 RGA
+sudo bash scripts/check-media.sh --module vpu       # 只查 VPU
+sudo bash scripts/check-media.sh --module npu       # 只查 NPU
+sudo bash scripts/check-media.sh --module camera    # 只查摄像头 3A
+sudo bash scripts/check-media.sh --no-test          # 只做静态检查
 ```
 
-脚本自带分层（与 `check-gpu.sh` 同思路）：
+每个模块仍是 L1（内核/设备节点）→ L2（用户态库/工具）→ L3（实测）：
 
-| 层 | 查什么 |
-|---|---|
-| L1 | dmesg 中 rga 行（有无 error）、`/dev/rga` 节点与权限（`660 root:video`）、`/boot/config-*` 里 RGA 配置 |
-| L2 | `librga2` 版本、`ldconfig -p` 命中、`ldd` 无缺失 |
-| L3 | 编译并运行 `scripts/media-tests/rga_check.c`：1080p RGBA 搬运逐字节比对、RGBA→NV12 转换（上白下黑验证 Y/UV）、NV12 1920×1080→1280×720 缩放、dma-heap dmabuf 导入（`wrapbuffer_fd`）、搬运/缩放耗时 |
+| 模块 | L1 | L2 | L3 |
+|---|---|---|---|
+| rga | `/dev/rga`、权限 `660 root:video`、内核配置 | `librga2`、`ldconfig`、`ldd` | 编译运行 `scripts/media-tests/rga_check.c`（搬运/转格式/缩放/dmabuf） |
+| vpu | `/dev/mpp_service` 等节点、dmesg、`CONFIG_ROCKCHIP_MPP_SERVICE` | `librockchip-mpp1`、`ldconfig`、`ldd`、`mpi_*_test`、gst-rockchip 插件 | `mpi_info_test`；`gst-launch` 1920×1080 NV12 硬编 60 帧 H.264，再把该文件硬解到 `fakesink` |
+| npu | dmesg rknpu、`/sys/kernel/debug/rknpu/version`、`CONFIG_ROCKCHIP_RKNPU` | `librknnrt.so` 版本、`ldd`、`rknn_common_test`、模型（按 `compatible` 选 RK3566_RK3568 等） | `rknn_common_test <model> dog_224x224.jpg 10` |
+| camera | dmesg imx415/rkisp/rkcif、`/dev/media*`、`/dev/video-camera0`、`media-ctl -p` 拓扑、`CONFIG_VIDEO_ROCKCHIP_ISP` | `camera-engine-rkaiq` 版本、`rkaiq_3A_server`、服务 enabled/active、`/etc/iqfiles/imx415_*.json`、`librkaiq.so`、udev 规则、`v4l2-ctl`/`media-ctl` | `v4l2-ctl` 抓 5 帧 640×480 NV12（期望 2,304,000 字节）；失败回退 `gst-launch v4l2src num-buffers=30 ! fakesink` |
 
-跑 L3 需要板上有 `gcc` 与 `librga-dev`（镜像里已装 `gcc`；`librga-dev` 随 `MEDIA_STACK=rga` 装上）。
-把 `scripts/check-media.sh` 与 `scripts/media-tests/rga_check.c` 两个文件拷到板卡（保持相对路径
-`scripts/media-tests/` 不变），或直接在仓库里 `scp`。
+`rga` 的 L3 需要板上有 `gcc` 与 `librga-dev`（随 `rga` 模块装入）；把 `scripts/check-media.sh` 与
+`scripts/media-tests/rga_check.c` 按原相对路径拷到板卡即可（例如整个 `scripts/` 目录 scp 过去）。
+
+## 摄像头（imx415）首次使用前：手工启用设备树 overlay
+
+按用户决定，**镜像只装软件、不改 uEnv**。rk356x 的 `boot.img` 里摄像头 overlay 是注释状态，
+首次使用 imx415 前需要手动打开（以 **LubanCat-1、CSI0** 为例）：
+
+```bash
+# 1) 确认当前 uEnv（首启后 /boot/uEnv/uEnv.txt 是指向 uEnvLubanCat1.txt 的软链）
+ls -l /boot/uEnv/uEnv.txt
+# 2) 取消注释 imx415 的 csi0 overlay（LubanCat-1 的 uEnv 第 55 行附近）
+sudo sed -i 's|^#dtoverlay=/dtb/overlay/rk356x-lubancat-csi0-imx415-3840x2160-15fps-overlay.dtbo|dtoverlay=/dtb/overlay/rk356x-lubancat-csi0-imx415-3840x2160-15fps-overlay.dtbo|' /boot/uEnv/uEnv.txt
+grep -n 'csi0-imx415' /boot/uEnv/uEnv.txt     # 应看到一行没有 # 开头
+sudo reboot
+```
+
+> 也可以手写通用版 `rk356x-lubancat-csi0-imx415-overlay.dtbo`（boot.img 的 `dtb/overlay/` 里也有）；
+> SDK 的 uEnv 注释行给的是固定 4K@15fps 版本，建议先用它。
+> 若板卡是 LubanCat-2，uEnv 是 `uEnvLubanCat2.txt`；文件位置相同（都通过 `/boot/uEnv/uEnv.txt` 软链）。
+
+重启后确认 sensor 被识别、摄像头设备出现：
+
+```bash
+dmesg | grep -iE 'imx415|rkisp|rkcif'
+ls /dev/media* /dev/video-camera0
+```
 
 ## 预期输出
 
-构建期：
+构建期（`MEDIA_STACK=all`）：
 
 ```
 [media][OK]   librga2 = 2.2.0-1
 [media][OK]   ldconfig 可见 RGA 库: librga.so.2 -> /usr/lib/aarch64-linux-gnu/librga.so.2.1.0
 [media][OK]   librga 依赖完整（ldd 无 not found）
-```
-
-板上：
-
-```
-== RGA — L1 内核与设备节点 ==
-  [OK]   /dev/rga 存在: crw-rw---- root video
-  [OK]   /dev/rga 权限 660 root:video
-== RGA — L3 实测（rga_check） ==
-    [PASS] copy 1080p RGBA8888 : memcmp ok
-    [PASS] cvt RGBA8888 → NV12 : Y_top=235 Y_bot=16 UV=128
-    [PASS] scale NV12 1080p → 720p : Y_top=235 Y_bot=16
-    [PASS] dmabuf (dma-heap) RGBA → NV12 : heap=/dev/dma_heap/system Y_top=235 Y_bot=16
+[media][OK]   librockchip-mpp1 = 1.5.0-1
+[media][OK]   ldconfig 可见 MPP 库: librockchip_mpp.so.0 -> /usr/lib/aarch64-linux-gnu/librockchip_mpp.so.0
+[media][OK]   librockchip_mpp 依赖完整（ldd 无 not found）
+[media][OK]   测试工具 /usr/bin/mpi_info_test
+[media][OK]   测试工具 /usr/bin/mpi_dec_test
+[media][OK]   测试工具 /usr/bin/mpi_enc_test
+[media][OK]   gst-rockchip 插件 libgstrockchipmpp.so 已安装
+[media][OK]   gst-inspect-1.0 rockchipmpp 可加载
+[media][OK]   librknnrt.so 已安装（librknnrt version: 2.3.0 ...）
+[media][OK]   librknnrt.so 依赖完整（ldd 无 not found）
+[media][OK]   测试工具 /usr/bin/rknn_common_test
+[media][OK]   模型 /usr/share/model/RK3566_RK3568/mobilenet_v1.rknn
+[media][OK]   camera-engine-rkaiq = 6.9.0
+[media][OK]   /usr/bin/rkaiq_3A_server
+[media][OK]   IQ 文件 /etc/iqfiles/*.json: 37 个
+[media][OK]   imx415 的 IQ 文件: imx415_CMK-OT1522-FG3_CS-P1150-IRC-8M-FAU.json
+[media][OK]   ldconfig 可见 librkaiq.so
+[media][OK]   librkaiq.so 依赖完整（ldd 无 not found）
+[media][OK]   rkaiq_3A.service 已 enable（sysinit.target.wants）
+[media][OK]   工具 /usr/bin/v4l2-ctl
+[media][OK]   工具 /usr/bin/media-ctl
 ```
 
 ## 已知限制与注意
 
-- `rga` 目前有 `packages/media/rk3588/rga/` 与 `packages/media/rk356x/rga/`（同一份 arm64 包）；
-  `SOC=rk3576` 配 `MEDIA_STACK=rga` 会因缺包在构建期直接报错（阶段 5 补齐）。
-- `librga-dev` 一起装是为了板上能编译 `rga_check.c`；不需要在板子上编译时可以只保留 `librga2`。
-- `/dev/rga` 的权限由 `overlay/etc/udev/rules.d/99-rockchip-media.rules` 设为 `root:video 0660`
-  （`cat` 用户已在 `video` 组）；后续 VPU/NPU/摄像头阶段会在同一文件追加对应规则。
-- 旧 `packages/arm64/` 里的多媒体 deb（rkaiq 5.0x4.1、rkisp 2.2.0、老 mpp/demo 等）已按计划书移除；
-  后续阶段会从 SDK 取新版（rkaiq 6.9.0 等）放进 `packages/media/`。
+- **包覆盖范围**：`rga` 有 rk3588 与 rk356x；`vpu`/`npu`/`camera` 目前只有 rk356x。
+  `rk3588` 配 `MEDIA_STACK=vpu` 等会因缺包在构建期报错（待补包）；`rk3576` 全部待阶段 5。
+- **GStreamer 版本差**：镜像里是 Kali 的 GStreamer 1.28，`gstreamer1.0-rockchip1` 是 Debian 12
+  （1.22 时代）编译的，`gst-inspect-1.0 rockchipmpp` 可能加载失败。构建期只 WARN；真加载不上时
+  VPU 仍有 `mpi_dec_test`/`mpi_enc_test` 与 `librockchip_mpp.so` 可用，要修 gst 入口需在 Kali 源码重编插件。
+- **imx415 的 IQ 文件只有一份**（`imx415_CMK-OT1522-FG3_CS-P1150-IRC-8M-FAU.json`）。模组料号不同可能
+  导致 rkaiq 匹配不到（AE/AWB 异常）；换模组时从 SDK 的 rk3568 rkaiq 包里找对应 json 补进
+  `packages/media/rk356x/camera/` 所在 deb（或板上临时拷到 `/etc/iqfiles/`）。
+- **摄像头 overlay 不在镜像里**：见上面「手工启用设备树 overlay」。
+- **NPU 版本匹配**：`librknnrt` 2.3.0 与内核 rknpu 驱动版本必须匹配；`check-media.sh --module npu`
+  失败时先看 `/sys/kernel/debug/rknpu/version`。
+- **udev 权限**：`overlay/etc/udev/rules.d/99-rockchip-media.rules` 把 RGA/VPU/dma-heap 节点设为
+  `root:video 0660`；`88-rockchip-camera.rules` 生成 `/dev/video-camera0` 软链；
+  `overlay/etc/profile.d/gst.sh` 提供 RK 的 GStreamer 环境变量（登录 shell 生效）。
+- 旧的 `packages/arm64/` 多媒体 deb 已按计划书移除；`packages/arm64/` 只留 `rktoolkit` 与 `fire_config_special`。

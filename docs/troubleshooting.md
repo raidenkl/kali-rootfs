@@ -83,4 +83,8 @@ Docker 方案的设计细节、`--privileged` 的逐项原因、与裸机流程�
 | `MEDIA_STACK=rga` 构建报 `[media][FATAL] librga2 未安装或版本异常` | 包没装进去（apt 解依赖失败 / packages/media/<SOC>/rga/ 缺 deb） | 看上方 `[media]` 输出与 apt 报错；确认 `packages/media/rk3588/rga/` 有两个 deb、`SOURCES` 里没被换掉；改过构建脚本该段后记得 `rm -f build/.build-state/stages/media.{done,fp}` |
 | 板上 `check-media.sh` 报 `/dev/rga` 不存在或权限不对 | 内核未加载 rga 驱动，或 udev 规则没生效 | 看 `dmesg | grep -i rga` 与 `/boot/config-$(uname -r)` 里 `CONFIG_ROCKCHIP_MULTI_RGA`；权限期望 `660 root:video`（`overlay/etc/udev/rules.d/99-rockchip-media.rules`），可在板子上 `udevadm control --reload-rules && udevadm trigger` 后复查 |
 
+| `MEDIA_STACK` 含 `vpu`/`npu`/`camera` 构建报「packages/media/<SOC>/<module>/ 下没有 deb/tar」 | 该 SoC 的该模块还没入库（目前 vpu/npu/camera 只有 rk356x；rk3588 只有 rga，rk3576 待阶段 5） | 换 `SOC=rk356x`，或等对应 SoC 的包补齐（见 packages/media/README.md） |
+| 构建期 `[media][WARN] gst-inspect-1.0 rockchipmpp 加载失败或 gstreamer1.0-tools 缺失` | 镜像里是 Kali GStreamer 1.28，`gstreamer1.0-rockchip1` 是 Debian 12（1.22 时代）编译的，可能 ABI 不兼容 | 不影响 `mpi_dec_test`/`mpi_enc_test`/`librockchip_mpp.so`；要用 `gst-launch` 走 mpph264enc 需在 Kali 上重编插件 |
+| 板上摄像头：没有 `/dev/media*`、没有 `/dev/video-camera0`，`dmesg` 无 imx415 | uEnv 里的 imx415 设备树 overlay 未启用（默认全是注释，镜像不会改 uEnv） | 按 [docs/media.md](media.md) 「手工启用设备树 overlay」取消注释 `rk356x-lubancat-csi0-imx415-3840x2160-15fps-overlay.dtbo` 后重启，确认 `dmesg \| grep imx415` |
+| 板上 `check-media.sh --module npu` 的 `rknn_common_test` 失败 | `librknnrt` 2.3.0 与内核 rknpu 驱动版本不匹配 | 先看 `cat /sys/kernel/debug/rknpu/version`，按版本换 librknnrt 或内核 |
 串口是排查首启问题最有效的手段：`1500000 8N1`，控制台 `ttyFIQ0`。

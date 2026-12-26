@@ -1,16 +1,30 @@
-# Rockchip 多媒体设备节点权限（照 SDK 的 99-rockchip-permissions.rules 简化而来）
+# Rockchip 多媒体设备节点权限（照 SDK 的 99-rockchip-permissions.rules 精简而来）
 #
-# 默认 /dev/rga 是 root:root 0600 之类，普通用户（cat）即使加了 video 组也打不开；
+# 默认 /dev/rga 等是 root:root 0600 之类，普通用户（cat）即使加了 video 组也打不开；
 # 统一改成 root:video 0660（Kali 里 cat 已在 video 组，见 docs/pack-and-flash.md 默认账号）。
-#
-# 后续阶段按需追加（与 SDK 保持一致）：
-#   KERNEL=="mpp_service", MODE="0660", GROUP="video"      # VPU（阶段 2）
-#   KERNEL=="rkvdec",      MODE="0660", GROUP="video"
-#   KERNEL=="rkvenc",      MODE="0660", GROUP="video"
-#   KERNEL=="cma|system|system-uncached", MODE="0660", GROUP="video"   # dma-heap
-# 目前（计划书阶段 1）只有 RGA。
+# 覆盖：RGA、VPU（MPP 服务节点 + 解码/编码节点）、dma-heap（RGA/MPP/摄像头用 dmabuf）。
+# 摄像头 video 节点由 rkaiq / v4l2 自身权限决定（一般 root:video 0660 已满足）。
 ACTION=="remove", GOTO="rockchip_media_end"
 
+# RGA（2D 加速）
 KERNEL=="rga", MODE="0660", GROUP="video"
+
+# VPU（MPP：解码/编码服务与 vpu 节点；不同内核版本节点名不同，按 SDK 全套列出）
+KERNEL=="mpp_service", MODE="0660", GROUP="video"
+KERNEL=="rkvdec", MODE="0660", GROUP="video"
+KERNEL=="rkvenc", MODE="0660", GROUP="video"
+KERNEL=="vpu[_-]service", MODE="0660", GROUP="video"
+KERNEL=="hevc[_-]service", MODE="0660", GROUP="video"
+KERNEL=="avsd", MODE="0660", GROUP="video"
+KERNEL=="vepu", MODE="0660", GROUP="video"
+KERNEL=="h265e", MODE="0660", GROUP="video"
+
+# dma-heap（dmabuf 分配；RGA/MPP/摄像头都要用）
+KERNEL=="cma", MODE="0660", GROUP="video"
+KERNEL=="cma-uncached", MODE="0660", GROUP="video"
+KERNEL=="system", MODE="0660", GROUP="video"
+KERNEL=="system-dma32", MODE="0660", GROUP="video"
+KERNEL=="system-uncached", MODE="0660", GROUP="video"
+KERNEL=="system-uncached-dma32", MODE="0660", GROUP="video"
 
 LABEL="rockchip_media_end"

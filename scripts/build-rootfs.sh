@@ -636,12 +636,16 @@ GEOF
 fi
 
 # ── 阶段 2.6：多媒体能力栈（可选，由 MEDIA_STACK 宏控制）─────────────────
-# 按 MEDIA_STACK 的模块列表，从 packages/media/<SOC>/<module>/*.deb 取包安装。
+# 按 MEDIA_STACK 的模块列表，从 packages/media/<SOC>/<module>/ 取包：
+#   *.deb  拷进 chroot 用 apt-get install 安装（会解依赖，不吞失败），
+#   *.tar  解包到 chroot 根目录（rknpu2.tar：librknnrt.so / rknn_common_test / 模型）。
+# camera 模块另从 Kali 源装 v4l-utils（v4l2-ctl/media-ctl）；vpu 模块装 gstreamer1.0-tools
+# （Kali 基础镜像未预装 gst-launch/gst-inspect，缺它 gst-rockchip 插件无法验证）。
 # 与 GPU 阶段（2.5）同一套做法：独立阶段指纹 + 构建期自证（致命项 exit 1）。
-# 当前只实现 rga；vpu / npu / camera 按计划书阶段 2–4 逐步加入本阶段。
+# 当前已入库：rk356x 的 rga / vpu / npu / camera；rk3588 只有 rga（阶段 2-4 再补）。
 # 注意：指纹只含"模块列表 + 包清单（大小/路径）"，不含下面脚本正文 ——
 #       改了本段命令后要 rm -f build/.build-state/stages/media.{done,fp} 才会重跑。
-MEDIA_DEB_LIST="$(ls -l ../packages/media/${SOC}/*/*.deb 2>/dev/null | awk '{print $5, $NF}' || true)"
+MEDIA_DEB_LIST="$(ls -l ../packages/media/${SOC}/*/*.deb ../packages/media/${SOC}/*/*.tar 2>/dev/null | awk '{print $5, $NF}' || true)"
 MEDIA_FP="$(fp_of "modules=[${MEDIA_MODULES}] soc=${SOC} debs=[${MEDIA_DEB_LIST}]")"
 if [[ -z ${MEDIA_MODULES} ]]; then
         echo "$(mode_of) MEDIA_STACK=none，跳过多媒体能力栈"
@@ -650,18 +654,21 @@ elif stage_done media && stage_fp_ok media "${MEDIA_FP}"; then
 else
         # 逐模块检查包是否到位（缺包直接中止，不要产出"半套"镜像）
         for _mod in ${MEDIA_MODULES}; do
-                if ! ls ../packages/media/${SOC}/${_mod}/*.deb >/dev/null 2>&1; then
-                        echo "!! MEDIA_STACK 需要模块 '${_mod}'，但 packages/media/${SOC}/${_mod}/ 下没有 deb"
+                if ! ls ../packages/media/${SOC}/${_mod}/*.deb >/dev/null 2>&1 \
+                   && ! ls ../packages/media/${SOC}/${_mod}/*.tar >/dev/null 2>&1; then
+                        echo "!! MEDIA_STACK 需要模块 '${_mod}'，但 packages/media/${SOC}/${_mod}/ 下没有 deb/tar"
                         echo "   该 SoC/模块还没在该阶段入库（见 packages/media/README.md 与 docs/multimedia-adaptation-plan.md）"
                         exit 1
                 fi
         done
         mkdir -p ${chroot_dir}/tmp/media
-        rm -f ${chroot_dir}/tmp/media/*.deb
+        rm -f ${chroot_dir}/tmp/media/*.deb ${chroot_dir}/tmp/media/*.tar
         for _mod in ${MEDIA_MODULES}; do
-                cp -f ../packages/media/${SOC}/${_mod}/*.deb ${chroot_dir}/tmp/media/
+                for _f in ../packages/media/${SOC}/${_mod}/*.deb ../packages/media/${SOC}/${_mod}/*.tar; do
+                        [[ -e "${_f}" ]] && cp -f "${_f}" ${chroot_dir}/tmp/media/
+                done
         done
-        echo "$(mode_of) 多媒体源包: $(basename -a ${chroot_dir}/tmp/media/*.deb 2>/dev/null | tr '\n' ' ')"
+        echo "$(mode_of) 多媒体源包: $(ls -1 ${chroot_dir}/tmp/media/ 2>/dev/null | tr '\n' ' ')"
 
         cat <<'MEOF' | chroot ${chroot_dir} /bin/bash
 set -eE
@@ -669,20 +676,42 @@ trap 'echo Error: in $0 on line $LINENO' ERR
 echo "[media] ---- 安装多媒体用户态包 ----"
 shopt -s nullglob
 debs=(/tmp/media/*.deb)
+tars=(/tmp/media/*.tar)
 shopt -u nullglob
-if [ ${#debs[@]} -eq 0 ]; then
-	echo "[media] /tmp/media 下没有 deb —— 异常退出"
+if [ ${#debs[@]} -eq 0 ] && [ ${#tars[@]} -eq 0 ]; then
+	echo "[media] /tmp/media 下没有 deb/tar —— 异常退出"
 	exit 1
 fi
 # 用 apt 装本地 deb（会解依赖），而不是 dpkg -i：后者缺依赖也看不出来。
 # 这些 vendor 包多是"只有 Depends: systemd"或干脆没有，apt 失败才真正暴露问题。
-if ! apt-get -y install "${debs[@]}"; then
-	echo "[media] apt-get install 失败，退回 dpkg -i + apt-get -f install"
-	dpkg -i "${debs[@]}"
-	apt-get -y -f install
+if [ ${#debs[@]} -gt 0 ]; then
+	if ! apt-get -y install "${debs[@]}"; then
+		echo "[media] apt-get install 失败，退回 dpkg -i + apt-get -f install"
+		dpkg -i "${debs[@]}"
+		apt-get -y -f install
+	fi
+	echo "[media] 已安装:"
+	dpkg-query -W -f='[media]   ${Package} ${Version}\n' "${debs[@]}" 2>/dev/null || true
 fi
-echo "[media] 已安装:"
-dpkg-query -W -f='[media]   ${Package} ${Version}\n' "${debs[@]}" 2>/dev/null || true
+if [ ${#tars[@]} -gt 0 ]; then
+	for t in "${tars[@]}"; do
+		echo "[media] 解包 $(basename "$t") -> /"
+		tar -xf "$t" -C /
+	done
+fi
+# 摄像头：v4l-utils（v4l2-ctl/media-ctl）做 media 拓扑枚举与抓帧；psmisc 提供 rkaiq_3A.sh
+# stop 分支用的 killall。两者 Kali 基础镜像里没装，从 Kali 源现装（失败只告警，不中止构建）。
+if [ -x /usr/bin/rkaiq_3A_server ]; then
+	apt-get -y install v4l-utils psmisc || echo "[media][WARN] v4l-utils/psmisc 安装失败（板上可手动 apt install）"
+fi
+# VPU：gstreamer1.0-tools 提供 gst-launch-1.0 / gst-inspect-1.0（Kali 基础镜像未装）；
+# 没有它 gst-rockchip 插件装了也用不了。
+if [ -f /usr/lib/aarch64-linux-gnu/gstreamer-1.0/libgstrockchipmpp.so ]; then
+	apt-get -y install gstreamer1.0-tools || echo "[media][WARN] gstreamer1.0-tools 安装失败（gst-launch/gst-inspect 不可用）"
+fi
+if [ -f /lib/systemd/system/rkaiq_3A.service ] || [ -f /usr/lib/systemd/system/rkaiq_3A.service ]; then
+	systemctl enable rkaiq_3A.service 2>/dev/null || echo "[media][WARN] 启用 rkaiq_3A.service 失败（deb 自带 sysinit.target.wants 软链时可忽略）"
+fi
 rm -rf /tmp/media
 echo "[media] 安装完成"
 MEOF
@@ -708,6 +737,119 @@ MEOF
                 else
                         echo "[media][OK]   librga 依赖完整（ldd 无 not found）"
                 fi
+        fi
+
+        if [[ " ${MEDIA_MODULES} " == *" vpu "* ]]; then
+                MPP_VER="$(chroot ${chroot_dir} dpkg-query -W -f='${Version}' librockchip-mpp1 2>/dev/null || true)"
+                case "${MPP_VER}" in
+                        1.*) echo "[media][OK]   librockchip-mpp1 = ${MPP_VER}" ;;
+                        *)   media_fatal "librockchip-mpp1 未安装或版本异常（=${MPP_VER:-未安装}）" ;;
+                esac
+                if chroot ${chroot_dir} ldconfig -p 2>/dev/null | grep -qE 'librockchip_mpp\.so'; then
+                        echo "[media][OK]   ldconfig 可见 MPP 库: $(chroot ${chroot_dir} ldconfig -p 2>/dev/null | awk '/librockchip_mpp\.so/{print $1" -> "$NF; exit}')"
+                else
+                        media_fatal "ldconfig 看不到 librockchip_mpp.so"
+                fi
+                if chroot ${chroot_dir} bash -c 'f=$(ls /usr/lib/aarch64-linux-gnu/librockchip_mpp.so* 2>/dev/null | head -1); [ -n "$f" ] && ldd "$f" 2>/dev/null | grep -q "not found"'; then
+                        media_fatal "librockchip_mpp 依赖缺失（ldd 有 not found）"
+                else
+                        echo "[media][OK]   librockchip_mpp 依赖完整（ldd 无 not found）"
+                fi
+                for _t in mpi_info_test mpi_dec_test mpi_enc_test; do
+                        if chroot ${chroot_dir} test -x /usr/bin/${_t}; then
+                                echo "[media][OK]   测试工具 /usr/bin/${_t}"
+                        else
+                                media_fatal "缺少 MPP 测试工具 /usr/bin/${_t}（rockchip-mpp-demos 未装？）"
+                        fi
+                done
+                if chroot ${chroot_dir} test -f /usr/lib/aarch64-linux-gnu/gstreamer-1.0/libgstrockchipmpp.so; then
+                        echo "[media][OK]   gst-rockchip 插件 libgstrockchipmpp.so 已安装"
+                        if chroot ${chroot_dir} test -x /usr/bin/gst-inspect-1.0 \
+                           && chroot ${chroot_dir} gst-inspect-1.0 rockchipmpp >/dev/null 2>&1; then
+                                echo "[media][OK]   gst-inspect-1.0 rockchipmpp 可加载"
+                        else
+                                echo "[media][WARN] gst-inspect-1.0 rockchipmpp 加载失败或 gstreamer1.0-tools 缺失"
+                                echo "        （Kali GStreamer 与 Debian 12 编译的插件可能 ABI 不兼容；mpp demos 与 mpp 库不受影响）"
+                        fi
+                else
+                        media_fatal "缺少 gst-rockchip 插件 libgstrockchipmpp.so（gstreamer1.0-rockchip1 未装？）"
+                fi
+        fi
+
+        if [[ " ${MEDIA_MODULES} " == *" npu "* ]]; then
+                if chroot ${chroot_dir} test -f /usr/lib/librknnrt.so; then
+                        _RKNN_VER="$(chroot ${chroot_dir} strings /usr/lib/librknnrt.so 2>/dev/null | grep -m1 -iE 'librknnrt version' || true)"
+                        echo "[media][OK]   librknnrt.so 已安装（${_RKNN_VER:-版本串未识别}）"
+                        if chroot ${chroot_dir} ldd /usr/lib/librknnrt.so 2>/dev/null | grep -q 'not found'; then
+                                media_fatal "librknnrt.so 依赖缺失（ldd 有 not found）"
+                        else
+                                echo "[media][OK]   librknnrt.so 依赖完整（ldd 无 not found）"
+                        fi
+                else
+                        media_fatal "缺少 /usr/lib/librknnrt.so（rknpu2.tar 未解包？）"
+                fi
+                if chroot ${chroot_dir} test -x /usr/bin/rknn_common_test; then
+                        echo "[media][OK]   测试工具 /usr/bin/rknn_common_test"
+                else
+                        media_fatal "缺少 /usr/bin/rknn_common_test"
+                fi
+                case "${SOC}" in
+                        rk3588) _MODELDIR=RK3588 ;;
+                        rk3576) _MODELDIR=RK3576 ;;
+                        rk356x) _MODELDIR=RK3566_RK3568 ;;
+                esac
+                if chroot ${chroot_dir} test -f /usr/share/model/${_MODELDIR}/mobilenet_v1.rknn; then
+                        echo "[media][OK]   模型 /usr/share/model/${_MODELDIR}/mobilenet_v1.rknn"
+                else
+                        media_fatal "缺少模型 /usr/share/model/${_MODELDIR}/mobilenet_v1.rknn"
+                fi
+        fi
+
+        if [[ " ${MEDIA_MODULES} " == *" camera "* ]]; then
+                RKAIQ_VER="$(chroot ${chroot_dir} dpkg-query -W -f='${Version}' camera-engine-rkaiq 2>/dev/null || true)"
+                if [[ -n "${RKAIQ_VER}" ]]; then
+                        echo "[media][OK]   camera-engine-rkaiq = ${RKAIQ_VER}"
+                else
+                        media_fatal "camera-engine-rkaiq 未安装"
+                fi
+                if chroot ${chroot_dir} test -x /usr/bin/rkaiq_3A_server; then
+                        echo "[media][OK]   /usr/bin/rkaiq_3A_server"
+                else
+                        media_fatal "缺少 /usr/bin/rkaiq_3A_server"
+                fi
+                _IQF="$(chroot ${chroot_dir} bash -c 'ls /etc/iqfiles/*.json 2>/dev/null | wc -l' || echo 0)"
+                if [[ "${_IQF:-0}" -gt 0 ]]; then
+                        echo "[media][OK]   IQ 文件 /etc/iqfiles/*.json: ${_IQF} 个"
+                else
+                        media_fatal "/etc/iqfiles 下没有 IQ 文件"
+                fi
+                if chroot ${chroot_dir} bash -c 'ls /etc/iqfiles/imx415_*.json >/dev/null 2>&1'; then
+                        echo "[media][OK]   imx415 的 IQ 文件: $(chroot ${chroot_dir} bash -c 'ls /etc/iqfiles/imx415_*.json 2>/dev/null | xargs -r -n1 basename' | tr '\n' ' ')"
+                else
+                        echo "[media][WARN] /etc/iqfiles 里没有 imx415 的 IQ 文件（用 imx415 模组时 rkaiq 无法配 AE/AWB）"
+                fi
+                if chroot ${chroot_dir} ldconfig -p 2>/dev/null | grep -qE 'librkaiq\.so'; then
+                        echo "[media][OK]   ldconfig 可见 librkaiq.so"
+                else
+                        media_fatal "ldconfig 看不到 librkaiq.so（rkaiq 的 .so 装在 /usr/lib，检查是否在 ld 搜索路径）"
+                fi
+                if chroot ${chroot_dir} bash -c 'f=$(ls /usr/lib/librkaiq.so 2>/dev/null | head -1); [ -n "$f" ] && ldd "$f" 2>/dev/null | grep -q "not found"'; then
+                        media_fatal "librkaiq.so 依赖缺失（ldd 有 not found）"
+                else
+                        echo "[media][OK]   librkaiq.so 依赖完整（ldd 无 not found）"
+                fi
+                if chroot ${chroot_dir} test -e /etc/systemd/system/sysinit.target.wants/rkaiq_3A.service; then
+                        echo "[media][OK]   rkaiq_3A.service 已 enable（sysinit.target.wants）"
+                else
+                        echo "[media][WARN] rkaiq_3A.service 未 enable；板上可 systemctl enable rkaiq_3A.service"
+                fi
+                for _t in v4l2-ctl media-ctl; do
+                        if chroot ${chroot_dir} test -x /usr/bin/${_t}; then
+                                echo "[media][OK]   工具 /usr/bin/${_t}"
+                        else
+                                echo "[media][WARN] 缺少 ${_t}（v4l-utils 未装成功；板上 apt install v4l-utils）"
+                        fi
+                done
         fi
 
         if [[ ${MEDIA_FATAL} != 0 ]]; then
@@ -943,6 +1085,10 @@ cp ${overlay_dir}/etc/udev/rules.d/80-net-setup-link.rules ${chroot_dir}/etc/ude
 
 # 多媒体设备节点权限（/dev/rga 等），见 overlay 里该文件的注释
 cp ${overlay_dir}/etc/udev/rules.d/99-rockchip-media.rules ${chroot_dir}/etc/udev/rules.d/99-rockchip-media.rules
+# 摄像头 mainpath 固定软链 /dev/video-camera0（rkaiq/gst v4l2src 都按这个名字找设备）
+cp ${overlay_dir}/etc/udev/rules.d/88-rockchip-camera.rules ${chroot_dir}/etc/udev/rules.d/88-rockchip-camera.rules
+# RK gstreamer 环境变量（v4l2src 默认设备、NV12 优先、MPP/RGA 开关等）
+cp ${overlay_dir}/etc/profile.d/gst.sh ${chroot_dir}/etc/profile.d/gst.sh
 
 # Use gzip compression for the initrd
 cp ${overlay_dir}/etc/initramfs-tools/conf.d/compression.conf ${chroot_dir}/etc/initramfs-tools/conf.d/compression.conf

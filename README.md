@@ -169,29 +169,36 @@ sudo bash scripts/libmali-verify.sh --nodisp    # 闭源计算通路验收（不
 
 ---
 
-## 5. 可选：多媒体能力（目前只有 RGA）
+## 5. 可选：多媒体能力（RGA / VPU / NPU / 摄像头）
 
 `MEDIA_STACK` 控制镜像里预装哪些 Rockchip 多媒体用户态组件，默认 `none`：
 
 ```bash
-# RK3588 装 librga2（2D 加速），对应内核 /dev/rga
+# rk356x 一次装全四个模块
+SOC=rk356x MEDIA_STACK=all bash build/docker/build.sh
+
+# 只装 RGA（2D 加速）
 SOC=rk3588 MEDIA_STACK=rga bash build/docker/build.sh
 ```
 
 | MEDIA_STACK | 装什么 | 状态 |
 |---|---|---|
-| `rga` | librga2 + librga-dev | rk3588 / rk356x 已实现（rk3576 待阶段 5） |
-| `vpu` / `npu` / `camera` | MPP / librknnrt / rkaiq + IQ 文件 | 计划书阶段 2–4，暂未入库 |
-| `all` | 四个模块 | 同上（现在会因缺包报错） |
+| `rga` | librga2 + librga-dev（`/dev/rga`） | rk3588 / rk356x |
+| `vpu` | MPP 1.5.0 + mpp-demos + gstreamer1.0-rockchip1 | rk356x |
+| `npu` | rknpu2（librknnrt 2.3.0 + rknn_common_test + 模型） | rk356x |
+| `camera` | camera-engine-rkaiq 6.9.0 + 37 个 IQ 文件（隐含 `rga`） | rk356x |
+| `all` | 上面四个 | rk356x 可用（rk3588 只有 rga） |
 
 `camera` 隐含 `rga`。包按 SoC 放在 `packages/media/<SOC>/<module>/`，构建在「阶段 2.6」处理并自证，
 缺包会直接报错中止。板上自检：
 
 ```bash
-sudo bash scripts/check-media.sh --module rga
+sudo bash scripts/check-media.sh                    # 全部模块
+sudo bash scripts/check-media.sh --module vpu       # rga / vpu / npu / camera 任选
 ```
 
-细节与验收标准见 [docs/media.md](docs/media.md)，完整路线图见
+摄像头（imx415）首次使用前要在板上手工打开设备树 overlay（镜像不改 uEnv），步骤见
+[docs/media.md](docs/media.md)。细节与验收标准也在那里，完整路线图见
 [docs/multimedia-adaptation-plan.md](docs/multimedia-adaptation-plan.md)。
 
 ---
@@ -222,7 +229,7 @@ kali-rootfs/
 | [docs/troubleshooting.md](docs/troubleshooting.md) | 常见问题汇总（构建 / Docker / 打包 / 首启） |
 | [build/firmware/README.md](build/firmware/README.md) | 三件套从哪来、boot.img 与内核 modules 的同源约定 |
 | [packages/gpu/README.md](packages/gpu/README.md) | GPU 闭源包：选型、版本方向、两个 SoC 的能力差异 |
-| [docs/media.md](docs/media.md) | 多媒体能力：`MEDIA_STACK`、RGA 验收、`check-media.sh` |
+| [docs/media.md](docs/media.md) | 多媒体能力：`MEDIA_STACK`、四个模块验收、摄像头 overlay 手工步骤、`check-media.sh` |
 | [packages/media/README.md](packages/media/README.md) | 多媒体用户态包：按 SoC / 模块分目录、来源与版本 |
 | [docs/multimedia-adaptation-plan.md](docs/multimedia-adaptation-plan.md) | 多媒体适配计划书：阶段、优先级、缺口与验收标准 |
 

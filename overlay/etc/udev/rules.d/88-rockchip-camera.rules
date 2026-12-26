@@ -1,0 +1,4 @@
+# 摄像头 mainpath 节点固定软链 /dev/video-camera0（照 SDK 的 88-rockchip-camera.rules）
+# rkaiq / gst v4l2src（GST_V4L2SRC_DEFAULT_DEVICE）/ SDK 测试脚本都按这个名字找设备；
+# 没有它就只能按 /dev/videoN 编号猜（编号随 probe 顺序变化）。
+ACTION=="add", SUBSYSTEM=="video4linux", ENV{ID_V4L_PRODUCT}=="*_mainpath", SYMLINK+="video-camera0"
