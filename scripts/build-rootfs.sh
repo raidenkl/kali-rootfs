@@ -696,9 +696,19 @@ fi
 if [ ${#tars[@]} -gt 0 ]; then
 	for t in "${tars[@]}"; do
 		echo "[media] 解包 $(basename "$t") -> /"
-		tar -xf "$t" -C /
+		# --no-same-owner：tar 里带打包者的 uid/gid（如 1005:1004），不解回 root 会在
+		# 镜像里留下无主文件
+		tar --no-same-owner -xf "$t" -C /
 	done
 fi
+# 部分 vendor 包内属主是打包者（cat:cat 等）或 uid 1005，统一改回 root:root（保留权限位），
+# 避免 rootfs 里出现不属于任何账号的文件
+for p in /usr/lib/librknnrt.so /usr/bin/rknn_common_test /usr/bin/rknn_server \
+         /usr/bin/start_rknn.sh /usr/bin/restart_rknn.sh /usr/share/model \
+         /usr/bin/rkaiq_3A_server /usr/bin/rkaiq_tool_server /usr/lib/librkaiq.so \
+         /usr/lib/libIspFec.so /usr/lib/librkrawstream.so /usr/lib/libsmartIr.so /etc/iqfiles; do
+	[ -e "$p" ] && chown -R root:root "$p"
+done
 # 摄像头：v4l-utils（v4l2-ctl/media-ctl）做 media 拓扑枚举与抓帧；psmisc 提供 rkaiq_3A.sh
 # stop 分支用的 killall。两者 Kali 基础镜像里没装，从 Kali 源现装（失败只告警，不中止构建）。
 if [ -x /usr/bin/rkaiq_3A_server ]; then
