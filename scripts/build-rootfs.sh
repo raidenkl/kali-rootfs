@@ -1095,8 +1095,6 @@ cp ${overlay_dir}/etc/udev/rules.d/80-net-setup-link.rules ${chroot_dir}/etc/ude
 
 # 多媒体设备节点权限（/dev/rga 等），见 overlay 里该文件的注释
 cp ${overlay_dir}/etc/udev/rules.d/99-rockchip-media.rules ${chroot_dir}/etc/udev/rules.d/99-rockchip-media.rules
-# 摄像头 mainpath 固定软链 /dev/video-camera0（rkaiq/gst v4l2src 都按这个名字找设备）
-cp ${overlay_dir}/etc/udev/rules.d/88-rockchip-camera.rules ${chroot_dir}/etc/udev/rules.d/88-rockchip-camera.rules
 # RK gstreamer 环境变量（v4l2src 默认设备、NV12 优先、MPP/RGA 开关等）
 cp ${overlay_dir}/etc/profile.d/gst.sh ${chroot_dir}/etc/profile.d/gst.sh
 

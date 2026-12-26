@@ -17,8 +17,8 @@
 | 日期 | 内容 |
 |---|---|
 | 2026-12-26 | **阶段 0 + 阶段 1（RGA）落地**：新增 `config/media-stack.conf`、`scripts/build-rootfs.sh` 阶段 2.6、`packages/media/{rk3588,rk356x}/rga/`（SDK 的 `librga2`/`librga-dev` 2.2.0-1，sha256 见各目录 README）、`overlay/etc/udev/rules.d/99-rockchip-media.rules`、`scripts/check-media.sh` + `scripts/media-tests/rga_check.c`、`docs/media.md`；移除 `packages/arm64` 里旧多媒体 deb（rkaiq 5.0x4.1、rkisp 2.2.0、librga、mpp/demos、build-ffmpeg.sh）。构建机（rk356x）增量构建通过：`[media][OK] librga2 = 2.2.0-1` / `ldconfig 可见 librga.so.2` / `ldd 无 not found`，chroot 内 `gcc -lrga` 编译 `rga_check.c` 成功。**待办**：rk356x 板上跑 `check-media.sh --module rga`；rk3588 需要其 boot 三件套 + linux-image.deb 后才能构建验证；rk3576 的 rga 包在阶段 5 补。 |
-| 2026-12-26 | **阶段 2–4（VPU / NPU / 摄像头 3A）在 rk356x 落地**：`packages/media/rk356x/` 新增 `vpu/`（SDK mpp 1.5.0 四个 deb + gstreamer1.0-rockchip1 1.14-4）、`npu/`（rknpu2.tar 原样入库，阶段 2.6 解包到 `/`）、`camera/`（camera_engine_rkaiq_rk3568 6.9.0，36 个 IQ 文件，imx415 一份 `imx415_CMK-OT1522-FG3_CS-P1150-IRC-8M-FAU.json`）；阶段 2.6 支持 deb/tar、camera 装 v4l-utils+psmisc、vpu 装 gstreamer1.0-tools、enable rkaiq_3A.service，并新增 vpu/npu/camera 自证；overlay 补 `88-rockchip-camera.rules`、`99-rockchip-media.rules` 扩展（VPU/dma-heap）、`profile.d/gst.sh`；`check-media.sh` 扩到 rga/vpu/npu/camera 四模块。uEnv 里 imx415 overlay 按用户决定**不自动改**，文档给出手工步骤（LubanCat-1 CSI0 取消注释 `rk356x-lubancat-csi0-imx415-3840x2160-15fps-overlay.dtbo`）。rk356x 全量重建并由 `MEDIA_STACK=all` 出 update.img。 |
-| 2026-12-26 | **板上实测修正（LubanCat-1 / rk3566）**：`rga_check.c` 缩放改用 `improcess`（librga 2.2.0 的 `imresize` 在 rk3566 上 1080p 会硬件 timeout + segfault）；`check-media.sh` 的 VPU L3 改为 `mpi_enc_test`/`mpi_dec_test`/gst `mppvideodec`（gst-rockchip 1.14-4 只有解码元素，无 `mpph264enc`），dmesg 判定加 `dmesg_errs()` 白名单且只作 WARN；`88-rockchip-camera.rules` 改 `ACTION!="remove"`（开机冷插拔走 change 事件）。板卡实跑 `check-media.sh`：OK=51 WARN=1 FAIL=0。 |
+| 2026-12-26 | **阶段 2–4（VPU / NPU / 摄像头 3A）在 rk356x 落地**：`packages/media/rk356x/` 新增 `vpu/`（SDK mpp 1.5.0 四个 deb + gstreamer1.0-rockchip1 1.14-4）、`npu/`（rknpu2.tar 原样入库，阶段 2.6 解包到 `/`）、`camera/`（camera_engine_rkaiq_rk3568 6.9.0，36 个 IQ 文件，imx415 一份 `imx415_CMK-OT1522-FG3_CS-P1150-IRC-8M-FAU.json`）；阶段 2.6 支持 deb/tar、camera 装 v4l-utils+psmisc、vpu 装 gstreamer1.0-tools、enable rkaiq_3A.service，并新增 vpu/npu/camera 自证；overlay 补 `99-rockchip-media.rules` 扩展（VPU/dma-heap）、`profile.d/gst.sh`（原计划的 `88-rockchip-camera.rules` 后按用户决定移除）；`check-media.sh` 扩到 rga/vpu/npu/camera 四模块。uEnv 里 imx415 overlay 按用户决定**不自动改**，文档给出手工步骤（LubanCat-1 CSI0 取消注释 `rk356x-lubancat-csi0-imx415-3840x2160-15fps-overlay.dtbo`）。rk356x 全量重建并由 `MEDIA_STACK=all` 出 update.img。 |
+| 2026-12-26 | **板上实测修正（LubanCat-1 / rk3566）**：`rga_check.c` 缩放改用 `improcess`（librga 2.2.0 的 `imresize` 在 rk3566 上 1080p 会硬件 timeout + segfault）；`check-media.sh` 的 VPU L3 改为 `mpi_enc_test`/`mpi_dec_test`/gst `mppvideodec`（gst-rockchip 1.14-4 只有解码元素，无 `mpph264enc`），dmesg 判定加 `dmesg_errs()` 白名单且只作 WARN；按用户决定**不使用 88-rockchip-camera.rules（/dev/video-camera0 软链）**，改用 `/dev/video0`（rkisp_mainpath）。板卡实跑 `check-media.sh`：OK=51 WARN=1 FAIL=0。 |
 
 ---
 
@@ -100,9 +100,9 @@
 
 | SDK 位置 | 做了什么 | 对我们的含义 |
 |---|---|---|
-| `overlay/etc/udev/rules.d/88-rockchip-camera.rules` | `ID_V4L_PRODUCT=*_mainpath` → `SYMLINK+="video-camera0"` | 摄像头固定设备名靠它；先有稳定的 `/dev/video-camera0` 才好做 3A 验收 |
+| ~~`overlay/etc/udev/rules.d/88-rockchip-camera.rules`~~ | 计划里的 `/dev/video-camera0` 软链；**实际按用户决定不使用（已移除）** | rk356x 上 `rkisp_mainpath` 固定是 `/dev/video0`，脚本与文档直接用它 |
 | `overlay/etc/udev/rules.d/99-rockchip-permissions.rules` | `/dev/{rga,mpp_service,rkvdec,rkvenc,cma,system,...}` 归 `root:video 0660` | Kali 里 `cat` 在 video 组即可用；比 0666 的 GPU 更严格 |
-| `overlay/etc/profile.d/gst.sh` | `GST_V4L2SRC_DEFAULT_DEVICE=/dev/video-camera0`、`GST_V4L2_USE_LIBV4L2=1`、`AUTOVIDEOSINK_PREFERRED=xvimagesink` 等 | GStreamer 走哪个 sink/设备由这些 env 决定；Kali 接入时要照搬（或写进账号 profile） |
+| `overlay/etc/profile.d/gst.sh` | `GST_V4L2SRC_DEFAULT_DEVICE=/dev/video0`、`GST_V4L2_USE_LIBV4L2=1`、`AUTOVIDEOSINK_PREFERRED=xvimagesink` 等 | GStreamer 走哪个 sink/设备由这些 env 决定；Kali 接入时要照搬（或写进账号 profile） |
 | `overlay/etc/init.d/rockchip.sh` | 首次启动按 SoC 解压 `rknpu2.tar`；`echo dec/enc > /dev/video-dec0|enc0`；`chown root:video /dev/video-*`；给 `gst-launch-1.0` 加 `CAP_SYS_ADMIN` | 说明 rknpu2 是按 SoC 一次性解包、gst 需要能力位、V4L2 节点权限要统一处理 |
 | `mk-bookworm-rootfs.sh` | `apt-get install -fy --allow-downgrades` 安装 + `apt-mark hold`；按 SoC 选 `libmali` 与 `rkaiq_<soc>`；`rknpu2` 移到根 | 官方也是用 `apt` 装本地 deb 解依赖；我们的阶段 2.6 应照此而非 `dpkg -i \|\| true` |
 | `overlay-debug/rockchip-test/{camera,video,npu2}` | 现成的验证方法：`camera_rkisp_test.sh` 用 `gst-launch v4l2src device=/dev/video-camera0 ! NV12 ! xvimagesink`；`npu_stress_test.sh` 用 `rknn_common_test /usr/share/model/<SoC>/mobilenet_v1.rknn dog_224x224.jpg 10`；video 用 `gst-launch uridecodebin uri=... ! rkximagesink/xvimagesink` | 直接作为我们 `check-media.sh` 各层验收命令的参考，并复用其模型/图片素材（`rknpu2.tar` 已带） |
@@ -363,15 +363,15 @@
 - 模组：从 imx415 / ov8858 / gc08a8 / gc2053 / gc4653 里选一块到货且丝印料号与 iqfile 一致的。
 - 设备树：在 `uEnv.txt` 启用对应 `dtoverlay`（如 `rk3588-lubancat-5-cam0-imx415-overlay.dtbo`），确认 `/boot/dtb/overlay/` 有该文件。
 - 包：`camera_engine_rkaiq_rk3588` 6.9.0（含 iqfile）+ 可选 `v4l-utils`；确认 `/etc/init.d/rkaiq_3A.sh` 可被 systemd 单元拉起。
-- udev：`88-rockchip-camera.rules`（`video-camera0` 软链）、`99-rockchip-permissions.rules`；确认 `cat` 在 `video` 组。
+- udev：`99-rockchip-permissions.rules`（不再用 `88-rockchip-camera.rules`）；确认 `cat` 在 `video` 组。
 - 排障工具：`v4l2-ctl`、`media-ctl`、`gst-launch-1.0`（xvimagesink/rkximagesink）。
 
 事项：建 `packages/media/rk3588/camera/`；`MEDIA_STACK=camera`（建议隐含 `rga`）；`check-media.sh` Camera 层；按 ①枚举与裸采 → ②rkaiq 出图与 AE/AWB → ③录像 三步验收。
 
 验收标准：
 
-- `v4l2-ctl --list-devices` 出现 rkcif/rkisp 与 sensor 子设备；`media-ctl -p` 拓扑完整；`/dev/video-camera0` 软链指向 mainpath 节点。
-- `rkaiq_3A_server` 启动后出图（`gst-launch v4l2src device=/dev/video-camera0 ! video/x-raw,format=NV12,width=640,height=480 ! xvimagesink` 或抓帧），画面非全黑/全绿。
+- `v4l2-ctl --list-devices` 出现 rkcif/rkisp 与 sensor 子设备；`media-ctl -p` 拓扑完整；`/dev/video0` 即 `rkisp_mainpath`（不使用 video-camera0 软链）。
+- `rkaiq_3A_server` 启动后出图（`gst-launch v4l2src device=/dev/video0 ! video/x-raw,format=NV12,width=640,height=480 ! xvimagesink` 或抓帧），画面非全黑/全绿。
 - AE：遮挡/换光照后 2–5 秒内亮度均值回到正常区间并稳定；AWB 随色温变化合理；模组带 AF 时对焦有效（不带则注明）。
 - 录像：H.264 或 H.265 硬编出 mp4，`ffprobe` 正常；连续 5 分钟无花屏/崩溃。
 - 重启后 `rkaiq_3A.service` 自启，摄像头可用；`dmesg` 无持续 isp/cif/sensor 报错。
@@ -454,7 +454,7 @@
   - npu：`librknnrt 2.3.0` 打成的 deb（或由阶段解包目录固定）
   - camera：`camera_engine_rkaiq_<soc>_arm64.deb`（rk356x 用 rk3568 包）
 - 构建阶段：「阶段 2.6 多媒体栈」（在 apt 阶段后，独立阶段标记与指纹）。安装不要再用 `dpkg -i || true`，改为可返回失败的 apt 安装并在构建期自证（缺库/版本不符 → 至少 WARN，导致启动失败的 → FATAL）。
-- 系统集成（照 SDK 最小化落地）：udev `88-rockchip-camera.rules`、`99-rockchip-permissions.rules`、`/etc/profile.d/gst.sh`、可选 `setcap` 给 gst-launch；rkaiq 的 `rkaiq_3A.service` 已由 deb 提供（`sysinit.target.wants`），需要时在 `build-rootfs.sh` 里 `systemctl enable`，与 `bluetooth` 同法。
+- 系统集成（照 SDK 最小化落地）：udev `99-rockchip-permissions.rules`（`88-rockchip-camera.rules` 按决定不用）、`/etc/profile.d/gst.sh`、可选 `setcap` 给 gst-launch；rkaiq 的 `rkaiq_3A.service` 已由 deb 提供（`sysinit.target.wants`），需要时在 `build-rootfs.sh` 里 `systemctl enable`，与 `bluetooth` 同法。
 - 退役/迁移 `packages/arm64/`：多媒体件按 SoC 迁入新目录（用 SDK 6.9.0 rkaiq 替代 5.0x4.1，去掉 rkisp 2.2.0），非多媒体件（rktoolkit/fire_config_special）按决定保留或移除；`build-ffmpeg.sh` 若保留则固定版本与构建依赖。
 - 自检脚本 `scripts/check-media.sh`（可带 `--module rga|vpu|npu|camera --soc ...`），分层对应：
   - L1 内核与设备节点（`/dev/rga`、`/dev/mpp_service`、`/dev/dri/renderD*`、`/dev/video*`、`/dev/dma_heap/*`、`dmesg` 无错）

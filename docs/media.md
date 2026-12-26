@@ -69,7 +69,7 @@ sudo bash scripts/check-media.sh --no-test          # 只做静态检查
 | rga | `/dev/rga`、权限 `660 root:video`、内核配置 | `librga2`、`ldconfig`、`ldd` | 编译运行 `scripts/media-tests/rga_check.c`（搬运/转格式/缩放/dmabuf） |
 | vpu | `/dev/mpp_service` 等节点、dmesg、`CONFIG_ROCKCHIP_MPP_SERVICE` | `librockchip-mpp1`、`ldconfig`、`ldd`、`mpi_*_test`、gst-rockchip 插件 | `mpp_info_test`；`mpi_enc_test -t 7` 1080p×30 帧 H.264 → `mpi_dec_test` 硬解 → gst `mppvideodec` 解到 `fakesink` |
 | npu | dmesg rknpu、`/sys/kernel/debug/rknpu/version`、`CONFIG_ROCKCHIP_RKNPU` | `librknnrt.so` 版本、`ldd`、`rknn_common_test`、模型（按 `compatible` 选 RK3566_RK3568 等） | `rknn_common_test <model> dog_224x224.jpg 10` |
-| camera | dmesg imx415/rkisp/rkcif、`/dev/media*`、`/dev/video-camera0`、`media-ctl -p` 拓扑、`CONFIG_VIDEO_ROCKCHIP_ISP` | `camera-engine-rkaiq` 版本、`rkaiq_3A_server`、服务 enabled/active、`/etc/iqfiles/imx415_*.json`、`librkaiq.so`、udev 规则、`v4l2-ctl`/`media-ctl` | `v4l2-ctl` 抓 5 帧 640×480 NV12（期望 2,304,000 字节）；失败回退 `gst-launch v4l2src num-buffers=30 ! fakesink` |
+| camera | dmesg imx415/rkisp/rkcif、`/dev/media*`、rkisp_mainpath 节点（本板 `/dev/video0`）、`media-ctl -p` 拓扑、`CONFIG_VIDEO_ROCKCHIP_ISP` | `camera-engine-rkaiq` 版本、`rkaiq_3A_server`、服务 enabled/active、`/etc/iqfiles/imx415_*.json`、`librkaiq.so`、`v4l2-ctl`/`media-ctl` | `v4l2-ctl` 抓 5 帧 640×480 NV12（期望 2,304,000 字节）；失败回退 `gst-launch v4l2src num-buffers=30 ! fakesink` |
 
 `rga` 的 L3 需要板上有 `gcc` 与 `librga-dev`（随 `rga` 模块装入）；把 `scripts/check-media.sh` 与
 `scripts/media-tests/rga_check.c` 按原相对路径拷到板卡即可（例如整个 `scripts/` 目录 scp 过去）。
@@ -96,7 +96,7 @@ sudo reboot
 
 ```bash
 dmesg | grep -iE 'imx415|rkisp|rkcif'
-ls /dev/media* /dev/video-camera0
+ls /dev/media* /dev/video0
 ```
 
 ## 预期输出
@@ -146,11 +146,11 @@ ls /dev/media* /dev/video-camera0
   （rc=139）；小尺寸（1280×720→640×360、640×480→320×240）虽返回成功，但只写了部分输出（dst 其余为 0）。
   用底层 `improcess(src, dst, pat, sr, dr, prect, 0)` 带 `sr`/`dr` 显式框则 1080p 缩放与全幅输出都正常。
   `scripts/media-tests/rga_check.c` 已改用 `improcess`；自己写 RGA 代码时同样别用 `imresize`。
-- **`/dev/video-camera0` 软链**：`88-rockchip-camera.rules` 用 `ACTION!="remove"` 而不是 `ACTION=="add"`。
-  rk356x 实测开机冷插拔走 systemd-udev-trigger 的 `change` 事件（add 规则匹配不到，软链不生成）；
-  改成 `!="remove"` 后 add/change 都能处理。若已烧的旧镜像没这个软链，可临时执行
-  `sudo udevadm control --reload-rules && sudo udevadm trigger --action=add --subsystem-match=video4linux`
-  （`check-media.sh` 找不到软链时会自动按 `rkisp_mainpath` 找设备，不影响抓帧）。
+- **摄像头设备节点直接用 `/dev/video0`**：rk356x 上 `rkisp_mainpath` 就是 `/dev/video0`
+  （`/sys/class/video4linux/video0/name` 可核对）。按用户决定**不使用** SDK 的
+  `88-rockchip-camera.rules`（`/dev/video-camera0` 软链），镜像里已去掉该规则；
+  `profile.d/gst.sh` 的 `GST_V4L2SRC_DEFAULT_DEVICE` 也改为 `/dev/video0`。
+  `check-media.sh` 按 sysfs 里的 `rkisp_mainpath` 找节点（不写死编号，失败再退 v4l2-ctl 列表）。
 - **dmesg 里的 `failed` 行大多是开机正常提示**：`Looking up *-supply property ... failed`、
   `Failed to get leakage`、`Get hdr mode/capture_mode failed`、`IRQ npu_irq not found`、imx415 首次
   `s_stream` 的 `write reg array error`（驱动 sleep 30ms 重试自愈）等。`check-media.sh` 用 `dmesg_errs()`
@@ -162,6 +162,6 @@ ls /dev/media* /dev/video-camera0
 - **NPU 版本匹配**：`librknnrt` 2.3.0 与内核 rknpu 驱动版本必须匹配；`check-media.sh --module npu`
   失败时先看 `/sys/kernel/debug/rknpu/version`。
 - **udev 权限**：`overlay/etc/udev/rules.d/99-rockchip-media.rules` 把 RGA/VPU/dma-heap 节点设为
-  `root:video 0660`；`88-rockchip-camera.rules` 生成 `/dev/video-camera0` 软链；
+  `root:video 0660`；
   `overlay/etc/profile.d/gst.sh` 提供 RK 的 GStreamer 环境变量（登录 shell 生效）。
 - 旧的 `packages/arm64/` 多媒体 deb 已按计划书移除；`packages/arm64/` 只留 `rktoolkit` 与 `fire_config_special`。

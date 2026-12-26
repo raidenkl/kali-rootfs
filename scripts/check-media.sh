@@ -471,10 +471,21 @@ check_camera() {
 	else
 		bad "没有 /dev/media* —— ISP/CSI 设备不存在（uEnv 里的 imx415 dtoverlay 是否已启用？见 docs/media.md）"
 	fi
-	if [[ -L /dev/video-camera0 || -e /dev/video-camera0 ]]; then
-		ok "/dev/video-camera0 存在（udev 88-rockchip-camera.rules 生效）"
+	# ISP mainpath 节点（rkisp_mainpath）：rk356x 上是 /dev/video0；不写死编号，按 sysfs 的
+	# v4l 名字找。按用户决定不使用 /dev/video-camera0 软链（88-rockchip-camera.rules 已去掉）。
+	local MAINPATH=""
+	local v
+	for v in /sys/class/video4linux/video*; do
+		[[ -e "$v" ]] || continue
+		if [[ "$(cat "$v/name" 2>/dev/null)" == "rkisp_mainpath" ]]; then
+			MAINPATH="/dev/$(basename "$v")"
+			break
+		fi
+	done
+	if [[ -n "$MAINPATH" ]]; then
+		ok "ISP mainpath 节点: ${MAINPATH}（rkisp_mainpath）"
 	else
-		warn "/dev/video-camera0 不存在（udev 规则未生效？试：udevadm control --reload-rules && udevadm trigger --action=add --subsystem-match=video4linux）"
+		bad "找不到 rkisp_mainpath 节点 —— ISP/CSI 设备不存在（uEnv 里的 imx415 dtoverlay 是否已启用？见 docs/media.md）"
 	fi
 	if command -v media-ctl >/dev/null 2>&1 && [[ -e /dev/media0 ]]; then
 		echo "  media0 拓扑（前 6 行）:"
@@ -519,7 +530,6 @@ check_camera() {
 	else
 		bad "ldconfig 找不到 librkaiq.so"
 	fi
-	[[ -f /etc/udev/rules.d/88-rockchip-camera.rules ]] && ok "udev 规则 88-rockchip-camera.rules 在位" || warn "缺少 88-rockchip-camera.rules（/dev/video-camera0 软链不会生成）"
 	local t
 	for t in v4l2-ctl media-ctl; do
 		[[ -x "/usr/bin/${t}" ]] && ok "工具 /usr/bin/${t}" || warn "缺少 /usr/bin/${t}（apt install v4l-utils）"
@@ -536,21 +546,19 @@ check_camera() {
 		return 0
 	fi
 
-	# 找 ISP mainpath 节点：优先软链 /dev/video-camera0，否则从 v4l2-ctl 列表里找
-	local vdev=""
-	if [[ -e /dev/video-camera0 ]]; then
-		vdev="/dev/video-camera0"
-	else
+	# ISP mainpath 节点：L1 已在 sysfs 里找到（rk356x 上是 /dev/video0）；没找到再从 v4l2-ctl 列表兜底
+	local vdev="$MAINPATH"
+	if [[ -z "$vdev" ]]; then
 		v4l2-ctl --list-devices > /tmp/.v4l2_list 2>/dev/null
 		vdev="$(awk '/rkisp_mainpath/{getline; gsub(/^[ \t]+/,""); print; exit}' /tmp/.v4l2_list 2>/dev/null)"
 	fi
 	if [[ -z "$vdev" ]]; then
-		bad "找不到 ISP mainpath 节点（/dev/video-camera0 不存在，v4l2-ctl 列表里也没有 rkisp_mainpath）—— 硬件未识别或 overlay 未启用"
+		bad "找不到 ISP mainpath 节点（sysfs 与 v4l2-ctl 列表里都没有 rkisp_mainpath）—— 硬件未识别或 overlay 未启用"
 		echo "    v4l2-ctl --list-devices:"
 		v4l2-ctl --list-devices 2>&1 | head -12 | sed 's/^/    /'
 		return 0
 	fi
-	ok "ISP mainpath 节点: ${vdev}"
+	ok "用 ${vdev} 抓帧"
 
 	# 抓 5 帧 640x480 NV12；期望大小 = 640*480*1.5*5 = 2304000 bytes
 	local raw=/tmp/cam_test.nv12

@@ -13,9 +13,9 @@ export GST_VIDEO_DECODER_QOS=0
 export GST_V4L2_PREFERRED_FOURCC=NV12:YU12:NV16:YUY2
 export GST_VIDEO_CONVERT_PREFERRED_FORMAT=NV12:NV16:I420:YUY2
 
-# v4l2src 默认设备与识别规则（摄像头走 /dev/video-camera0）
+# v4l2src 默认设备与识别规则（摄像头走 /dev/video0 = rkisp_mainpath；不用 udev 软链）
 export GST_V4L2_USE_LIBV4L2=1
-export GST_V4L2SRC_DEFAULT_DEVICE=/dev/video-camera0
+export GST_V4L2SRC_DEFAULT_DEVICE=/dev/video0
 export GST_V4L2SRC_RK_DEVICES=_mainpath:_selfpath:_bypass:_scale
 export GST_V4L2SRC_MAX_RESOLUTION=3840x2160
 
