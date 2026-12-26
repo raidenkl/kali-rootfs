@@ -4,7 +4,7 @@
  * 覆盖（计划书阶段 1 的验收项）：
  *   1) virtualaddr：1080p RGBA8888 搬运（imcopy），逐字节比对
  *   2) 格式转换：RGBA8888 → NV12(YCbCr_420_SP)（imcvtcolor），验证 Y/UV 值
- *   3) 缩放：NV12 1920x1080 → 1280x720（imresize），验证亮度分布
+ *   3) 缩放：NV12 1920x1080 → 1280x720（improcess；imresize 在 rk3566 上不可用），验证亮度分布
  *   4) dmabuf：dma-heap 分配 → wrapbuffer_fd 导入 → 转换（验证 fd 路径可用）
  *   5) 耗时：搬运 / 缩放的 ms/次 与 CPU 时间
  *
@@ -197,6 +197,10 @@ static void test_scale(uint8_t *nv12, int SW, int SH)
     rga_buffer_t d = wrapbuffer_virtualaddr(out, DW, DH, RK_FORMAT_YCbCr_420_SP);
     im_rect sr = { 0, 0, SW, SH };
     im_rect dr = { 0, 0, DW, DH };
+    rga_buffer_t pat;
+    im_rect prect;
+    memset(&pat, 0, sizeof(pat));
+    memset(&prect, 0, sizeof(prect));
 
     IM_STATUS ret = imcheck(s, d, sr, dr);
     if (ret != IM_STATUS_NOERROR) {
@@ -204,7 +208,16 @@ static void test_scale(uint8_t *nv12, int SW, int SH)
         free(out);
         return;
     }
-    ret = imresize(s, d);
+    /*
+     * 这里必须用 improcess(s, d, pat, sr, dr, prect, 0) 而不是 imresize(s, d)：
+     * rk3566 上 librga 2.2.0 的 imresize()/imresize_t() 是坏的 ——
+     *   1920x1080 -> 1280x720（NV12/RGBA 都一样）会触发 RGA 硬件 timeout
+     *   （dmesg: "ID[n]: job hardware has timeout ... reset core"）随后进程 SIGSEGV；
+     *   小尺寸（640x480->320x240、1280x720->640x360）虽返回成功，但只写了部分输出
+     *   （dst 其余仍是 0）。
+     * 用底层 improcess 带 sr/dr 显式框则 1080p 缩放、全幅输出都正常。
+     */
+    ret = improcess(s, d, pat, sr, dr, prect, 0);
     if (ret != IM_STATUS_SUCCESS) {
         report("scale NV12 1080p → 720p", 0, imStrError_t(ret));
         free(out);
@@ -219,7 +232,7 @@ static void test_scale(uint8_t *nv12, int SW, int SH)
 
     double t0 = now_ms(), c0 = cpu_ms();
     for (int i = 0; i < ITER; i++)
-        imresize(s, d);
+        improcess(s, d, pat, sr, dr, prect, 0);
     double t1 = now_ms(), c1 = cpu_ms();
     printf("  [INFO] scale NV12 1080p->720p: %.2f ms/op (wall), CPU %.2f ms/op\n",
            (t1 - t0) / ITER, (c1 - c0) / ITER);

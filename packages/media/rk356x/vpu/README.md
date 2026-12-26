@@ -16,7 +16,7 @@
 - `librockchip_mpp.so.0` / `librockchip_vpu.so.0`：MPP 用户态库
 - `/usr/bin/mpp_info_test`、`mpi_dec_test`、`mpi_enc_test` 等 MPP 官方测试工具（demos）
 - `librockchip-mpp-dev` 头文件（`/usr/include/rockchip/`），供板上编译 MPP 程序
-- GStreamer 插件 `libgstrockchipmpp.so`（`mpph264enc`/`mpph264dec` 等）、`libgstrkximage.so`、`libgstkmssrc.so`
+- GStreamer 插件 `libgstrockchipmpp.so`（**只有解码元素**：`mppvideodec`、`mppjpegdec`、`mppvpxalphadecodebin`，没有 `mpph264enc` 等编码元素）、`libgstrkximage.so`、`libgstkmssrc.so`
 
 依赖说明：
 

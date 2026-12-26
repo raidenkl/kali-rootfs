@@ -15,7 +15,10 @@
 #
 # 当前覆盖（计划书阶段 1~4，rk356x）：rga / vpu / npu / camera
 #   rga L3 需要与脚本同目录的 media-tests/rga_check.c（编译后放到 /tmp 执行）
-#   vpu/npu/camera L3 直接调用镜像里的测试工具（gst-launch / rknn_common_test / v4l2-ctl）
+#   vpu/npu/camera L3 直接调用镜像里的测试工具（mpi_enc_test/mpi_dec_test/mppvideodec、
+#   rknn_common_test、v4l2-ctl）
+#   dmesg 的 error/fail/timeout 行只作 WARN 提示（过滤开机期良性提示见 dmesg_errs；
+#   历史手动测试残留也会出现在里面，dmesg -C 清空后重跑即可排除）
 # 只读脚本：不改配置、不装包、不写系统目录（只在 /tmp 放临时文件）。
 # ============================================================================
 
@@ -49,6 +52,18 @@ pkg_installed() {
 	dpkg-query -W -f='${Status}' "$1" 2>/dev/null | grep -q 'installed'
 }
 
+# dmesg 里"真报错"行：与关键词相关、含 error/fail/timeout/abort，但排除开机期良性提示。
+# 白名单依据 rk356x + 6.1.99 实测（这些行每台板开机都会出现，不代表故障）：
+#   Looking up xxx-supply property in node ... failed  电源由固定 regulator 供，节点没写 supply
+#   Failed to get leakage / Failed to get power-gpios  可选属性
+#   Get hdr mode/capture_mode failed                   sensor 驱动读可选模式
+#   IRQ ... not found                                  rknpu 的可选 irq（推理实测正常）
+#   write reg array error                              imx415 首次 s_stream 写表偶发一次，驱动重试自愈
+dmesg_errs() {
+	dmesg 2>/dev/null | grep -iE "$1" | grep -iE 'error|fail|timeout|abort' \
+		| grep -vE 'Looking up [a-z0-9-]*-supply property in node .* failed|Failed to get leakage|Failed to get power-gpios|Get (hdr mode|capture_mode) failed|IRQ .* not found|write reg array error'
+}
+
 # 内核配置里是否有某项 =y（读不到 /boot/config-* 时返回 2）
 kcfg_has() {
 	local cfg="/boot/config-$(uname -r)"
@@ -80,10 +95,13 @@ check_rga() {
 	else
 		warn "dmesg 里没看到 rga 相关行（驱动可能未加载或日志级别太低）"
 	fi
-	if dmesg 2>/dev/null | grep -iE 'rga' | grep -qiE 'error|fail|timeout'; then
-		bad "dmesg 中 RGA 有 error/fail/timeout 行，见上"
+	local derr
+	derr="$(dmesg_errs 'rga')"
+	if [[ -n "$derr" ]]; then
+		warn "dmesg 中 RGA 有 error/fail/timeout 行（可能含之前手动测试残留；dmesg -C 清空后重跑可排除）："
+		echo "$derr" | tail -3 | sed 's/^/    /'
 	else
-		ok "dmesg 未见 RGA 报错"
+		ok "dmesg 未见 RGA 报错（已过滤开机期良性 failed 行）"
 	fi
 
 	if [[ -e /dev/rga ]]; then
@@ -177,10 +195,13 @@ check_vpu() {
 	else
 		warn "dmesg 里没看到 mpp/rkvdec/rkvenc 相关行（驱动可能未加载或日志级别太低）"
 	fi
-	if dmesg 2>/dev/null | grep -iE 'mpp|rkvdec|rkvenc' | grep -qiE 'error|fail|timeout'; then
-		bad "dmesg 中 VPU 有 error/fail/timeout 行，见上"
+	local derr
+	derr="$(dmesg_errs 'mpp|rkvdec|rkvenc|vpu')"
+	if [[ -n "$derr" ]]; then
+		warn "dmesg 中 VPU 有 error/fail/timeout 行（可能含之前手动测试残留；dmesg -C 清空后重跑可排除）："
+		echo "$derr" | tail -3 | sed 's/^/    /'
 	else
-		ok "dmesg 未见 VPU 报错"
+		ok "dmesg 未见 VPU 报错（已过滤开机期良性 failed 行）"
 	fi
 
 	local devs=""
@@ -264,7 +285,7 @@ check_vpu() {
 	fi
 
 	sec "VPU — L3 实测（硬编硬解）"
-	# mpp_info_test 不需要参数，打印 MPP 版本与芯片能力；成功与否只看退出码
+	# mpi_info_test 不需要参数，打印 MPP 版本与芯片能力；成功与否只看退出码
 	if command -v mpp_info_test >/dev/null 2>&1; then
 		local info_out info_rc
 		info_out="$(mpp_info_test 2>&1)"; info_rc=$?
@@ -277,34 +298,51 @@ check_vpu() {
 		warn "没有 mpp_info_test，跳过"
 	fi
 
-	if ! command -v gst-launch-1.0 >/dev/null 2>&1; then
-		warn "没有 gst-launch-1.0（gstreamer1.0-tools 未装？），跳过硬编硬解闭环"
-		return 0
-	fi
+	# 注意：gstreamer1.0-rockchip1 1.14-4（SDK 那份）只带 3 个 **解码** 元素
+	# （mppvideodec / mppjpegdec / mppvpxalphadecodebin），没有 mpph264enc 之类的编码元素。
+	# 所以编码用 MPP 自带 demo（mpi_enc_test），解码用 mpi_dec_test + gst 的 mppvideodec。
 	export mpp_syslog_perror=1
 
-	# 硬编：videotestsrc 1920x1080 NV12 → mpph264enc → H.264 文件
+	# 硬编：mpi_enc_test -t 7（H.264）1920x1080 × 30 帧 → 文件
 	local h264=/tmp/vpu_test.h264
 	rm -f "$h264"
+	if ! command -v mpi_enc_test >/dev/null 2>&1; then
+		warn "没有 mpi_enc_test（rockchip-mpp-demos 未装？），跳过 L3"
+		return 0
+	fi
 	local enc_log enc_rc
-	enc_log="$(gst-launch-1.0 -q videotestsrc num-buffers=60 ! video/x-raw,format=NV12,width=1920,height=1080,framerate=30/1 \
-		! queue ! mpph264enc ! queue ! h264parse ! filesink location=$h264 2>&1)"; enc_rc=$?
+	enc_log="$(mpi_enc_test -w 1920 -h 1080 -t 7 -n 30 -o "$h264" 2>&1)"; enc_rc=$?
 	if [[ $enc_rc -eq 0 && -s "$h264" ]]; then
-		local sz
-		sz="$(stat -c %s "$h264")"
-		ok "硬编 60 帧 1080p H.264 成功（${sz} bytes）"
+		ok "硬编 30 帧 1080p H.264 成功（$(stat -c %s "$h264") bytes）"
 	else
-		bad "硬编失败（rc=${enc_rc}）: $(echo "$enc_log" | tail -3 | tr '\n' ' ')"
+		bad "mpi_enc_test 硬编失败（rc=${enc_rc}）: $(echo "$enc_log" | tail -3 | tr '\n' ' ')"
 		return 0
 	fi
 
-	# 硬解：把刚编出来的 H.264 解到 fakesink（不需要显示器）
-	local dec_log dec_rc
-	dec_log="$(gst-launch-1.0 -q filesrc location=$h264 ! h264parse ! mpph264dec ! fakesink 2>&1)"; dec_rc=$?
-	if [[ $dec_rc -eq 0 ]]; then
-		ok "硬解 mpph264dec 到 fakesink 成功"
+	# 硬解：mpi_dec_test 解同一份码流
+	if command -v mpi_dec_test >/dev/null 2>&1; then
+		local dec_log dec_rc
+		dec_log="$(mpi_dec_test -t 7 -i "$h264" -n 30 2>&1)"; dec_rc=$?
+		if [[ $dec_rc -eq 0 ]]; then
+			ok "mpi_dec_test 硬解 30 帧成功"
+		else
+			bad "mpi_dec_test 硬解失败（rc=${dec_rc}）: $(echo "$dec_log" | tail -3 | tr '\n' ' ')"
+		fi
 	else
-		bad "硬解失败（rc=${dec_rc}）: $(echo "$dec_log" | tail -3 | tr '\n' ' ')"
+		warn "没有 mpi_dec_test，跳过解码"
+	fi
+
+	# GStreamer 解码入口：mppvideodec 解到 fakesink（不需要显示器）
+	if command -v gst-launch-1.0 >/dev/null 2>&1 && gst-inspect-1.0 mppvideodec >/dev/null 2>&1; then
+		local glog grc
+		glog="$(gst-launch-1.0 -q filesrc location="$h264" ! h264parse ! mppvideodec ! fakesink 2>&1)"; grc=$?
+		if [[ $grc -eq 0 ]]; then
+			ok "gst mppvideodec 硬解到 fakesink 成功"
+		else
+			warn "gst mppvideodec 失败（rc=${grc}）: $(echo "$glog" | tail -2 | tr '\n' ' ')"
+		fi
+	else
+		warn "没有 gst-launch-1.0 或 mppvideodec，跳过 gst 解码入口"
 	fi
 	rm -f "$h264"
 }
@@ -323,10 +361,13 @@ check_npu() {
 	else
 		warn "dmesg 里没看到 rknpu 相关行（驱动可能未加载或日志级别太低）"
 	fi
-	if dmesg 2>/dev/null | grep -iE 'rknpu' | grep -qiE 'error|fail|timeout'; then
-		bad "dmesg 中 rknpu 有 error/fail/timeout 行，见上"
+	local derr
+	derr="$(dmesg_errs 'rknpu')"
+	if [[ -n "$derr" ]]; then
+		warn "dmesg 中 rknpu 有 error/fail/timeout 行（可能含之前手动测试残留；dmesg -C 清空后重跑可排除）："
+		echo "$derr" | tail -3 | sed 's/^/    /'
 	else
-		ok "dmesg 未见 rknpu 报错"
+		ok "dmesg 未见 rknpu 报错（已过滤开机期良性 failed 行）"
 	fi
 
 	if [[ -r /sys/kernel/debug/rknpu/version ]]; then
@@ -414,10 +455,13 @@ check_camera() {
 	else
 		warn "dmesg 里没看到 imx415/rkisp/rkcif 行 —— 设备树 overlay 是否已启用？"
 	fi
-	if dmesg 2>/dev/null | grep -iE 'imx415|rkisp|rkcif' | grep -qiE 'error|fail|timeout'; then
-		bad "dmesg 中 camera 相关有 error/fail/timeout 行，见上"
+	local derr
+	derr="$(dmesg_errs 'imx415|rkisp|rkcif')"
+	if [[ -n "$derr" ]]; then
+		warn "dmesg 中 camera 相关有 error/fail/timeout 行（可能含之前手动测试残留；dmesg -C 清空后重跑可排除）："
+		echo "$derr" | tail -3 | sed 's/^/    /'
 	else
-		ok "dmesg 未见 camera 报错"
+		ok "dmesg 未见 camera 报错（已过滤开机期良性 failed 行）"
 	fi
 
 	local media_devs
@@ -430,7 +474,7 @@ check_camera() {
 	if [[ -L /dev/video-camera0 || -e /dev/video-camera0 ]]; then
 		ok "/dev/video-camera0 存在（udev 88-rockchip-camera.rules 生效）"
 	else
-		warn "/dev/video-camera0 不存在（mainpath 节点未出现，或 udev 规则未生效）"
+		warn "/dev/video-camera0 不存在（udev 规则未生效？试：udevadm control --reload-rules && udevadm trigger --action=add --subsystem-match=video4linux）"
 	fi
 	if command -v media-ctl >/dev/null 2>&1 && [[ -e /dev/media0 ]]; then
 		echo "  media0 拓扑（前 6 行）:"

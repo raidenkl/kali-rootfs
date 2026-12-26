@@ -67,7 +67,7 @@ sudo bash scripts/check-media.sh --no-test          # 只做静态检查
 | 模块 | L1 | L2 | L3 |
 |---|---|---|---|
 | rga | `/dev/rga`、权限 `660 root:video`、内核配置 | `librga2`、`ldconfig`、`ldd` | 编译运行 `scripts/media-tests/rga_check.c`（搬运/转格式/缩放/dmabuf） |
-| vpu | `/dev/mpp_service` 等节点、dmesg、`CONFIG_ROCKCHIP_MPP_SERVICE` | `librockchip-mpp1`、`ldconfig`、`ldd`、`mpi_*_test`、gst-rockchip 插件 | `mpp_info_test`；`gst-launch` 1920×1080 NV12 硬编 60 帧 H.264，再把该文件硬解到 `fakesink` |
+| vpu | `/dev/mpp_service` 等节点、dmesg、`CONFIG_ROCKCHIP_MPP_SERVICE` | `librockchip-mpp1`、`ldconfig`、`ldd`、`mpi_*_test`、gst-rockchip 插件 | `mpp_info_test`；`mpi_enc_test -t 7` 1080p×30 帧 H.264 → `mpi_dec_test` 硬解 → gst `mppvideodec` 解到 `fakesink` |
 | npu | dmesg rknpu、`/sys/kernel/debug/rknpu/version`、`CONFIG_ROCKCHIP_RKNPU` | `librknnrt.so` 版本、`ldd`、`rknn_common_test`、模型（按 `compatible` 选 RK3566_RK3568 等） | `rknn_common_test <model> dog_224x224.jpg 10` |
 | camera | dmesg imx415/rkisp/rkcif、`/dev/media*`、`/dev/video-camera0`、`media-ctl -p` 拓扑、`CONFIG_VIDEO_ROCKCHIP_ISP` | `camera-engine-rkaiq` 版本、`rkaiq_3A_server`、服务 enabled/active、`/etc/iqfiles/imx415_*.json`、`librkaiq.so`、udev 规则、`v4l2-ctl`/`media-ctl` | `v4l2-ctl` 抓 5 帧 640×480 NV12（期望 2,304,000 字节）；失败回退 `gst-launch v4l2src num-buffers=30 ! fakesink` |
 
@@ -134,9 +134,27 @@ ls /dev/media* /dev/video-camera0
 
 - **包覆盖范围**：`rga` 有 rk3588 与 rk356x；`vpu`/`npu`/`camera` 目前只有 rk356x。
   `rk3588` 配 `MEDIA_STACK=vpu` 等会因缺包在构建期报错（待补包）；`rk3576` 全部待阶段 5。
-- **GStreamer 版本差**：镜像里是 Kali 的 GStreamer 1.28，`gstreamer1.0-rockchip1` 是 Debian 12
-  （1.22 时代）编译的，`gst-inspect-1.0 rockchipmpp` 可能加载失败。构建期只 WARN；真加载不上时
-  VPU 仍有 `mpi_dec_test`/`mpi_enc_test` 与 `librockchip_mpp.so` 可用，要修 gst 入口需在 Kali 源码重编插件。
+- **GStreamer 插件只有解码元素**：`gstreamer1.0-rockchip1` 1.14-4 实际只提供 3 个元素 ——
+  `mppvideodec`（H.264/H.265/VP9 等解码）、`mppjpegdec`、`mppvpxalphadecodebin`，**没有 `mpph264enc`
+  之类的编码元素**（SDK 测试脚本里 `mpph264enc` 的命令在这个包上跑不起来：`no element "mpph264enc"`）。
+  硬编用 MPP demo：`mpi_enc_test -w 1920 -h 1080 -t 7 -n 30 -o out.h264`；硬解用 `mpi_dec_test` 或
+  `gst-launch filesrc ... ! h264parse ! mppvideodec ! fakesink`。
+  镜像里是 Kali 的 GStreamer 1.28，插件是 Debian 12 编译的，但在 rk356x 上实测 `gst-inspect-1.0 rockchipmpp`
+  与 `mppvideodec` 均可正常加载/解码（构建期仍对 `gst-inspect` 失败只告警）。
+- **RGA 的 `imresize()` 在 rk3566 上不可用**：librga 2.2.0 的 `imresize()`/`imresize_t()` 对 1920×1080
+  缩放会触发 RGA 硬件 timeout（dmesg `ID[n]: job hardware has timeout ... reset core`）随后进程 SIGSEGV
+  （rc=139）；小尺寸（1280×720→640×360、640×480→320×240）虽返回成功，但只写了部分输出（dst 其余为 0）。
+  用底层 `improcess(src, dst, pat, sr, dr, prect, 0)` 带 `sr`/`dr` 显式框则 1080p 缩放与全幅输出都正常。
+  `scripts/media-tests/rga_check.c` 已改用 `improcess`；自己写 RGA 代码时同样别用 `imresize`。
+- **`/dev/video-camera0` 软链**：`88-rockchip-camera.rules` 用 `ACTION!="remove"` 而不是 `ACTION=="add"`。
+  rk356x 实测开机冷插拔走 systemd-udev-trigger 的 `change` 事件（add 规则匹配不到，软链不生成）；
+  改成 `!="remove"` 后 add/change 都能处理。若已烧的旧镜像没这个软链，可临时执行
+  `sudo udevadm control --reload-rules && sudo udevadm trigger --action=add --subsystem-match=video4linux`
+  （`check-media.sh` 找不到软链时会自动按 `rkisp_mainpath` 找设备，不影响抓帧）。
+- **dmesg 里的 `failed` 行大多是开机正常提示**：`Looking up *-supply property ... failed`、
+  `Failed to get leakage`、`Get hdr mode/capture_mode failed`、`IRQ npu_irq not found`、imx415 首次
+  `s_stream` 的 `write reg array error`（驱动 sleep 30ms 重试自愈）等。`check-media.sh` 用 `dmesg_errs()`
+  过滤这些行，剩下的只作 WARN（历史手动测试残留也会在里面，`dmesg -C` 后重跑可排除）。
 - **imx415 的 IQ 文件只有一份**（`imx415_CMK-OT1522-FG3_CS-P1150-IRC-8M-FAU.json`）。模组料号不同可能
   导致 rkaiq 匹配不到（AE/AWB 异常）；换模组时从 SDK 的 rk3568 rkaiq 包里找对应 json 补进
   `packages/media/rk356x/camera/` 所在 deb（或板上临时拷到 `/etc/iqfiles/`）。
