@@ -8,15 +8,17 @@
 
 ```
 packages/media/
-└── rk3588/
-    └── rga/          librga2 + librga-dev（librga.so.2.1.0）
+├── rk3588/rga/       librga2 + librga-dev（librga.so.2.1.0）
+└── rk356x/rga/       与 rk3588 同一份包（librga 按 arm64 通用发布，不按 SoC）
 ```
 
 | SoC | 模块 | 包 | 状态（计划书阶段 1） |
 |---|---|---|---|
 | rk3588 | `rga` | `librga2_2.2.0-1_arm64.deb`、`librga-dev_2.2.0-1_arm64.deb` | 已入库，待板上验收 |
+| rk356x | `rga` | 同上（同一份 arm64 包） | 已入库，先用 rk356x 板验证 |
 | rk3588 | `vpu` / `npu` / `camera` | — | 计划书阶段 2–4 入库 |
-| rk3576 / rk356x | 全部 | — | 计划书阶段 5–6 入库 |
+| rk3576 | 全部 | — | 计划书阶段 5 入库 |
+| rk356x | `vpu` / `npu` / `camera` | — | 计划书阶段 6 入库 |
 
 新增模块/SoC 时的约定（与 `packages/gpu/` 一致）：
 

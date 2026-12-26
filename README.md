@@ -180,7 +180,7 @@ SOC=rk3588 MEDIA_STACK=rga bash build/docker/build.sh
 
 | MEDIA_STACK | 装什么 | 状态 |
 |---|---|---|
-| `rga` | librga2 + librga-dev | rk3588 已实现 |
+| `rga` | librga2 + librga-dev | rk3588 / rk356x 已实现（rk3576 待阶段 5） |
 | `vpu` / `npu` / `camera` | MPP / librknnrt / rkaiq + IQ 文件 | 计划书阶段 2–4，暂未入库 |
 | `all` | 四个模块 | 同上（现在会因缺包报错） |
 

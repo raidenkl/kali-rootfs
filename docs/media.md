@@ -1,7 +1,7 @@
 # 多媒体能力（RGA / VPU / NPU / 摄像头 3A）
 
-状态（2026-12-26）：**计划书阶段 1 —— 只实现了 RGA**（rk3588）。VPU、NPU、摄像头 3A 和
-rk3576/rk356x 在后续阶段（见 [multimedia-adaptation-plan.md](multimedia-adaptation-plan.md)）。
+状态（2026-12-26）：**计划书阶段 1 —— 只实现了 RGA**（rk3588 与 rk356x；rk3576 阶段 5 补）。
+VPU、NPU、摄像头 3A 在后续阶段（见 [multimedia-adaptation-plan.md](multimedia-adaptation-plan.md)）。
 
 ## 开关与构建
 
@@ -10,7 +10,7 @@ rk3576/rk356x 在后续阶段（见 [multimedia-adaptation-plan.md](multimedia-a
 | `MEDIA_STACK` | 装什么 | 当前状态 |
 |---|---|---|
 | `none`（默认） | 不装 | 可用 |
-| `rga` | `packages/media/<SOC>/rga/*.deb`（librga2 + librga-dev） | rk3588 已实现 |
+| `rga` | `packages/media/<SOC>/rga/*.deb`（librga2 + librga-dev） | rk3588 / rk356x 已实现（rk3576 阶段 5） |
 | `vpu` / `npu` / `camera` | — | 阶段 2–4 |
 | `all` | 等价 `rga vpu npu camera` | 同上（当前会因缺包报错） |
 
@@ -81,8 +81,8 @@ sudo bash scripts/check-media.sh --no-test        # 只做静态检查
 
 ## 已知限制与注意
 
-- 目前只有 rk3588 有 `packages/media/rk3588/rga/`；`SOC=rk3576|rk356x` 配 `MEDIA_STACK=rga`
-  会因缺包在构建期直接报错（阶段 5/6 补齐）。
+- `rga` 目前有 `packages/media/rk3588/rga/` 与 `packages/media/rk356x/rga/`（同一份 arm64 包）；
+  `SOC=rk3576` 配 `MEDIA_STACK=rga` 会因缺包在构建期直接报错（阶段 5 补齐）。
 - `librga-dev` 一起装是为了板上能编译 `rga_check.c`；不需要在板子上编译时可以只保留 `librga2`。
 - `/dev/rga` 的权限由 `overlay/etc/udev/rules.d/99-rockchip-media.rules` 设为 `root:video 0660`
   （`cat` 用户已在 `video` 组）；后续 VPU/NPU/摄像头阶段会在同一文件追加对应规则。
