@@ -32,8 +32,8 @@ SOC=rk356x MEDIA_STACK="rga vpu" bash build/docker/build.sh
 
 - `*.deb`：拷进 chroot，用 `apt-get install` 安装（解依赖，失败会报出来，不再 `dpkg -i || true` 吞错）
 - `*.tar`：解包到 rootfs 的 `/`（`rknpu2.tar` → `/usr/lib/librknnrt.so`、`/usr/bin/rknn_common_test`、`/usr/share/model/*`）
-- `camera` 模块：从 Kali 源装 `v4l-utils`（`v4l2-ctl`/`media-ctl`）与 `psmisc`（`rkaiq_3A.sh` 的 `killall`），
-  `systemctl enable rkaiq_3A.service`（deb 已带 `sysinit.target.wants` 软链，这步是兜底）
+- `camera` 模块：从 Kali 源装 `v4l-utils`（`v4l2-ctl`/`media-ctl`）、`psmisc`（`rkaiq_3A.sh` 的 `killall`）
+  与 `guvcview`（摄像头 GUI，见下），`systemctl enable rkaiq_3A.service`（deb 已带 `sysinit.target.wants` 软链，这步是兜底）
 - `vpu` 模块：从 Kali 源装 `gstreamer1.0-tools`（`gst-launch-1.0` / `gst-inspect-1.0`，Kali 基础镜像没预装）
 
 构建期自证（任一 FATAL 项不过就中止，不产出"半套"镜像）：
@@ -69,7 +69,7 @@ sudo bash scripts/check-media.sh --no-test          # 只做静态检查
 | rga | `/dev/rga`、权限 `660 root:video`、内核配置 | `librga2`、`ldconfig`、`ldd` | 编译运行 `scripts/media-tests/rga_check.c`（搬运/转格式/缩放/dmabuf） |
 | vpu | `/dev/mpp_service` 等节点、dmesg、`CONFIG_ROCKCHIP_MPP_SERVICE` | `librockchip-mpp1`、`ldconfig`、`ldd`、`mpi_*_test`、gst-rockchip 插件 | `mpp_info_test`；`mpi_enc_test -t 7` 1080p×30 帧 H.264 → `mpi_dec_test` 硬解 → gst `mppvideodec` 解到 `fakesink` |
 | npu | dmesg rknpu、`/sys/kernel/debug/rknpu/version`、`CONFIG_ROCKCHIP_RKNPU` | `librknnrt.so` 版本、`ldd`、`rknn_common_test`、模型（按 `compatible` 选 RK3566_RK3568 等） | `rknn_common_test <model> dog_224x224.jpg 10` |
-| camera | dmesg imx415/rkisp/rkcif、`/dev/media*`、rkisp_mainpath 节点（本板 `/dev/video0`）、`media-ctl -p` 拓扑、`CONFIG_VIDEO_ROCKCHIP_ISP` | `camera-engine-rkaiq` 版本、`rkaiq_3A_server`、服务 enabled/active、`/etc/iqfiles/imx415_*.json`、`librkaiq.so`、`v4l2-ctl`/`media-ctl` | `v4l2-ctl` 抓 5 帧 640×480 NV12（期望 2,304,000 字节）；失败回退 `gst-launch v4l2src num-buffers=30 ! fakesink` |
+| camera | dmesg imx415/rkisp/rkcif、`/dev/media*`、rkisp_mainpath 节点（本板 `/dev/video0`）、`media-ctl -p` 拓扑、`CONFIG_VIDEO_ROCKCHIP_ISP` | `camera-engine-rkaiq` 版本、`rkaiq_3A_server`、服务 enabled/active、`/etc/iqfiles/imx415_*.json`、`librkaiq.so`、`v4l2-ctl`/`media-ctl`、`guvcview`（缺只 WARN） | `v4l2-ctl` 抓 5 帧 640×480 NV12（期望 2,304,000 字节）；失败回退 `gst-launch v4l2src num-buffers=30 ! fakesink` |
 
 `rga` 的 L3 需要板上有 `gcc` 与 `librga-dev`（随 `rga` 模块装入）；把 `scripts/check-media.sh` 与
 `scripts/media-tests/rga_check.c` 按原相对路径拷到板卡即可（例如整个 `scripts/` 目录 scp 过去）。
@@ -158,6 +158,12 @@ ls /dev/media* /dev/video0
 - **imx415 的 IQ 文件只有一份**（`imx415_CMK-OT1522-FG3_CS-P1150-IRC-8M-FAU.json`）。模组料号不同可能
   导致 rkaiq 匹配不到（AE/AWB 异常）；换模组时从 SDK 的 rk3568 rkaiq 包里找对应 json 补进
   `packages/media/rk356x/camera/` 所在 deb（或板上临时拷到 `/etc/iqfiles/`）。
+- **摄像头 GUI 用 `guvcview`（不是 SDK 的 cheese）**：Kali 源里没有 cheese，而 SDK 的 `cheese 43.0-1`
+  依赖 Debian 12 的 clutter 栈（`libclutter-gtk-1.0-0`、`libclutter-gst-3.0-0`、`libgnome-desktop-3-20`、
+  `gnome-video-effects`、`gstreamer1.0-clutter-3.0`），Kali rolling 已把这些移除/改名，装不上，
+  所以按用户决定改用 Kali 源的 `guvcview 2.2.2`（随 `camera` 模块装）。桌面里以 `cat` 运行
+  `guvcview -d /dev/video0`（或从菜单「摄像头」打开）；若画面格式不对，在 guvcview 的
+  Video 选项里把 pixel format 选 NV12。它不带 SDK 的 MPP 硬编补丁，录像走软件编码。
 - **摄像头 overlay 不在镜像里**：见上面「手工启用设备树 overlay」。
 - **NPU 版本匹配**：`librknnrt` 2.3.0 与内核 rknpu 驱动版本必须匹配；`check-media.sh --module npu`
   失败时先看 `/sys/kernel/debug/rknpu/version`。

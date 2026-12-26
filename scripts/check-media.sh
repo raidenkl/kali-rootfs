@@ -534,6 +534,11 @@ check_camera() {
 	for t in v4l2-ctl media-ctl; do
 		[[ -x "/usr/bin/${t}" ]] && ok "工具 /usr/bin/${t}" || warn "缺少 /usr/bin/${t}（apt install v4l-utils）"
 	done
+	if [[ -x /usr/bin/guvcview ]]; then
+		ok "摄像头 GUI /usr/bin/guvcview（$(dpkg-query -W -f='${Version}' guvcview 2>/dev/null || true)）"
+	else
+		warn "未装 guvcview（摄像头 GUI 不可用；apt install guvcview）"
+	fi
 
 	if [[ "$RUN_TEST" != "1" ]]; then
 		echo "  （--no-test：跳过 L3 实测）"

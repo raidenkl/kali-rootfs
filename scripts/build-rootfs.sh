@@ -713,6 +713,10 @@ done
 # stop 分支用的 killall。两者 Kali 基础镜像里没装，从 Kali 源现装（失败只告警，不中止构建）。
 if [ -x /usr/bin/rkaiq_3A_server ]; then
 	apt-get -y install v4l-utils psmisc || echo "[media][WARN] v4l-utils/psmisc 安装失败（板上可手动 apt install）"
+	# 摄像头 GUI：Kali 源里的 guvcview（SDK 的 cheese 43.0 依赖 Debian 12 的 clutter 栈，
+	# Kali rolling 已移除 libclutter-gtk/clutter-gst/gnome-desktop-3-20/gnome-video-effects/
+	# gstreamer1.0-clutter 且源里没有 cheese → 按用户决定改用 guvcview）。失败只告警。
+	apt-get -y install guvcview || echo "[media][WARN] guvcview 安装失败（板上可手动 apt install guvcview）"
 fi
 # VPU：gstreamer1.0-tools 提供 gst-launch-1.0 / gst-inspect-1.0（Kali 基础镜像未装）；
 # 没有它 gst-rockchip 插件装了也用不了。
@@ -860,6 +864,11 @@ MEOF
                                 echo "[media][WARN] 缺少 ${_t}（v4l-utils 未装成功；板上 apt install v4l-utils）"
                         fi
                 done
+                if chroot ${chroot_dir} test -x /usr/bin/guvcview; then
+                        echo "[media][OK]   摄像头 GUI /usr/bin/guvcview ($(chroot ${chroot_dir} dpkg-query -W -f='${Version}' guvcview 2>/dev/null || echo '版本未知'))"
+                else
+                        echo "[media][WARN] 未装 guvcview（摄像头 GUI 不可用；板上可 apt install guvcview）"
+                fi
         fi
 
         if [[ ${MEDIA_FATAL} != 0 ]]; then
