@@ -1,0 +1,16 @@
+# Rockchip 多媒体设备节点权限（照 SDK 的 99-rockchip-permissions.rules 简化而来）
+#
+# 默认 /dev/rga 是 root:root 0600 之类，普通用户（cat）即使加了 video 组也打不开；
+# 统一改成 root:video 0660（Kali 里 cat 已在 video 组，见 docs/pack-and-flash.md 默认账号）。
+#
+# 后续阶段按需追加（与 SDK 保持一致）：
+#   KERNEL=="mpp_service", MODE="0660", GROUP="video"      # VPU（阶段 2）
+#   KERNEL=="rkvdec",      MODE="0660", GROUP="video"
+#   KERNEL=="rkvenc",      MODE="0660", GROUP="video"
+#   KERNEL=="cma|system|system-uncached", MODE="0660", GROUP="video"   # dma-heap
+# 目前（计划书阶段 1）只有 RGA。
+ACTION=="remove", GOTO="rockchip_media_end"
+
+KERNEL=="rga", MODE="0660", GROUP="video"
+
+LABEL="rockchip_media_end"

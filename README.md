@@ -169,14 +169,41 @@ sudo bash scripts/libmali-verify.sh --nodisp    # 闭源计算通路验收（不
 
 ---
 
-## 5. 目录结构
+## 5. 可选：多媒体能力（目前只有 RGA）
+
+`MEDIA_STACK` 控制镜像里预装哪些 Rockchip 多媒体用户态组件，默认 `none`：
+
+```bash
+# RK3588 装 librga2（2D 加速），对应内核 /dev/rga
+SOC=rk3588 MEDIA_STACK=rga bash build/docker/build.sh
+```
+
+| MEDIA_STACK | 装什么 | 状态 |
+|---|---|---|
+| `rga` | librga2 + librga-dev | rk3588 已实现 |
+| `vpu` / `npu` / `camera` | MPP / librknnrt / rkaiq + IQ 文件 | 计划书阶段 2–4，暂未入库 |
+| `all` | 四个模块 | 同上（现在会因缺包报错） |
+
+`camera` 隐含 `rga`。包按 SoC 放在 `packages/media/<SOC>/<module>/`，构建在「阶段 2.6」处理并自证，
+缺包会直接报错中止。板上自检：
+
+```bash
+sudo bash scripts/check-media.sh --module rga
+```
+
+细节与验收标准见 [docs/media.md](docs/media.md)，完整路线图见
+[docs/multimedia-adaptation-plan.md](docs/multimedia-adaptation-plan.md)。
+
+---
+
+## 6. 目录结构
 
 ```
 kali-rootfs/
-├── config/           板卡/打包参数、GPU 宏（gpu-stack.conf）
+├── config/           板卡/打包参数、GPU/多媒体宏（gpu-stack.conf、media-stack.conf）
 ├── overlay/          装进 rootfs 的配置文件（逐文件拷贝）
 ├── overlay-firmware/ WiFi/BT 固件（构建期合并进 /usr/lib/firmware）
-├── packages/         额外 deb：arm64/（无条件安装）、gpu/<SOC>/
+├── packages/         额外 deb：arm64/（无条件安装）、gpu/<SOC>/、media/<SOC>/<module>/
 ├── scripts/          build-rootfs.sh + 板卡侧自检脚本
 ├── build/            构建产物、打包脚本、firmware/（三件套放这里）
 ├── docs/             细节文档
@@ -185,7 +212,7 @@ kali-rootfs/
 
 ---
 
-## 6. 文档索引
+## 7. 文档索引
 
 | 文档 | 内容 |
 |---|---|
@@ -195,10 +222,13 @@ kali-rootfs/
 | [docs/troubleshooting.md](docs/troubleshooting.md) | 常见问题汇总（构建 / Docker / 打包 / 首启） |
 | [build/firmware/README.md](build/firmware/README.md) | 三件套从哪来、boot.img 与内核 modules 的同源约定 |
 | [packages/gpu/README.md](packages/gpu/README.md) | GPU 闭源包：选型、版本方向、两个 SoC 的能力差异 |
+| [docs/media.md](docs/media.md) | 多媒体能力：`MEDIA_STACK`、RGA 验收、`check-media.sh` |
+| [packages/media/README.md](packages/media/README.md) | 多媒体用户态包：按 SoC / 模块分目录、来源与版本 |
+| [docs/multimedia-adaptation-plan.md](docs/multimedia-adaptation-plan.md) | 多媒体适配计划书：阶段、优先级、缺口与验收标准 |
 
 ---
 
-## 7. 高频问题
+## 8. 高频问题
 
 | 现象 | 处理 |
 |---|---|

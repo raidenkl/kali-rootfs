@@ -80,5 +80,7 @@ Docker 方案的设计细节、`--privileged` 的逐项原因、与裸机流程�
 | 没有 WiFi / 蓝牙 | `/usr/lib/firmware` 被多嵌了一层（`firmware/firmware/aic8800/...`） | 检查镜像里有没有 `/usr/lib/firmware/firmware`；旧版本构建问题，重建即可 |
 | 根分区没扩到整块盘（`df -h /` 只有镜像的 6 G 左右，SD 卡启动时尤其明显） | 旧版脚本把根分区写死成 `/dev/mmcblk0p3`、磁盘写死成 `/dev/mmcblk0`：从 SD 卡启动时根其实是 `/dev/mmcblk1p3`（`mmcblk0` 是板载 eMMC），于是拿 eMMC 的数字做判断、甚至去扩 eMMC，正在用的 SD 卡永远不扩 | 当前脚本已按 `findmnt -no SOURCE /` + `lsblk` 推出真实的磁盘与分区号。旧镜像临时补救：`sudo rm -f /boot/boot_dilatation_init && sudo reboot`，或直接 `sudo resize2fs $(findmnt -no SOURCE /)`（分区本身已占满整盘时这一条就够） |
 | 登录后没有网络 | NetworkManager 未托管 / 未配置 | `nmcli device status`；`nmtui` 配置 |
+| `MEDIA_STACK=rga` 构建报 `[media][FATAL] librga2 未安装或版本异常` | 包没装进去（apt 解依赖失败 / packages/media/<SOC>/rga/ 缺 deb） | 看上方 `[media]` 输出与 apt 报错；确认 `packages/media/rk3588/rga/` 有两个 deb、`SOURCES` 里没被换掉；改过构建脚本该段后记得 `rm -f build/.build-state/stages/media.{done,fp}` |
+| 板上 `check-media.sh` 报 `/dev/rga` 不存在或权限不对 | 内核未加载 rga 驱动，或 udev 规则没生效 | 看 `dmesg | grep -i rga` 与 `/boot/config-$(uname -r)` 里 `CONFIG_ROCKCHIP_MULTI_RGA`；权限期望 `660 root:video`（`overlay/etc/udev/rules.d/99-rockchip-media.rules`），可在板子上 `udevadm control --reload-rules && udevadm trigger` 后复查 |
 
 串口是排查首启问题最有效的手段：`1500000 8N1`，控制台 `ttyFIQ0`。

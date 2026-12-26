@@ -19,3 +19,4 @@ Dockerfile  text eol=lf
 *.png       binary
 *.dtb       binary
 *.dtbo      binary
+*.c         text eol=lf

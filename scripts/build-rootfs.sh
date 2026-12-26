@@ -41,6 +41,13 @@ for _arg in "$@"; do
                         echo "    GPU_STACK=libmali  装 Rockchip 闭源 libmali（GLES/OpenCL/Vulkan/GBM）"
                         echo "    GPU_STACK=both     两者都装（推荐）"
                         echo "    默认值来自 config/gpu-stack.conf，环境变量优先"
+                        echo ""
+                        echo "  多媒体能力栈宏（可选，默认 none；语义见 config/media-stack.conf）："
+                        echo "    MEDIA_STACK=none          不装"
+                        echo "    MEDIA_STACK=rga           装 librga2（2D 加速，内核 /dev/rga）"
+                        echo "    MEDIA_STACK=\"rga vpu\"   可以空格分隔多个（vpu/npu/camera 后续阶段加入）"
+                        echo "    MEDIA_STACK=all           等价 rga vpu npu camera"
+                        echo "    包路径 packages/media/<SOC>/<module>/；默认值来自 config/media-stack.conf"
                         exit 0
                         ;;
                 *) echo "Unknown option: $_arg (try --help)"; exit 1 ;;
@@ -131,6 +138,37 @@ if [[ ${SOC} == "rk356x" ]]; then
 fi
 export GPU_STACK SOC GPU_FAMILY NEEDS_CSF_FW   # chroot 子进程要读它们（chroot 继承环境）
 echo "$(mode_of) GPU 驱动栈: GPU_STACK=${GPU_STACK}  SOC=${SOC}  GPU_FAMILY=${GPU_FAMILY}  CSF_FW=${NEEDS_CSF_FW}"
+
+# ── 多媒体能力栈开关（宏）────────────────────────────────────────────────
+#   none | rga | vpu | npu | camera | all，可空格分隔多个；语义见 config/media-stack.conf
+#   优先级：环境变量 > config/media-stack.conf > none
+#   解析成规范化的列表 MEDIA_MODULES（固定顺序：rga vpu npu camera，camera 隐含 rga）
+[ -f ../config/media-stack.conf ] && . ../config/media-stack.conf
+MEDIA_STACK="${MEDIA_STACK:-none}"
+MEDIA_MODULES=""
+for _m in ${MEDIA_STACK}; do
+        case "${_m}" in
+                none) ;;
+                all)  MEDIA_MODULES="${MEDIA_MODULES} rga vpu npu camera" ;;
+                rga|vpu|npu|camera)
+                      MEDIA_MODULES="${MEDIA_MODULES} ${_m}" ;;
+                *) echo "MEDIA_STACK=${MEDIA_STACK} 含无效模块 '${_m}'（可选 none|rga|vpu|npu|camera|all）"; exit 1 ;;
+        esac
+done
+if [[ " ${MEDIA_MODULES} " == *" camera "* ]]; then
+        if [[ " ${MEDIA_MODULES} " != *" rga "* ]]; then
+                MEDIA_MODULES="${MEDIA_MODULES} rga"
+                echo "$(mode_of) MEDIA_STACK 含 camera → 自动补上 rga"
+        fi
+fi
+_SORTED=""
+for _m in rga vpu npu camera; do
+        if [[ " ${MEDIA_MODULES} " == *" ${_m} "* ]]; then
+                _SORTED="${_SORTED} ${_m}"
+        fi
+done
+MEDIA_MODULES="${_SORTED# }"
+echo "$(mode_of) 多媒体栈: MEDIA_STACK=${MEDIA_STACK}  modules=[${MEDIA_MODULES:-无}]"
 
 # ── 阶段 1：基础系统（debootstrap）───────────────────────────────────────
 # 复用条件（全部满足才跳过）：目录存在且完整 + 有完成标记 + arch/release/mirror 未变。
@@ -597,6 +635,90 @@ GEOF
         stage_mark gpu "${GPU_FP}"
 fi
 
+# ── 阶段 2.6：多媒体能力栈（可选，由 MEDIA_STACK 宏控制）─────────────────
+# 按 MEDIA_STACK 的模块列表，从 packages/media/<SOC>/<module>/*.deb 取包安装。
+# 与 GPU 阶段（2.5）同一套做法：独立阶段指纹 + 构建期自证（致命项 exit 1）。
+# 当前只实现 rga；vpu / npu / camera 按计划书阶段 2–4 逐步加入本阶段。
+# 注意：指纹只含"模块列表 + 包清单（大小/路径）"，不含下面脚本正文 ——
+#       改了本段命令后要 rm -f build/.build-state/stages/media.{done,fp} 才会重跑。
+MEDIA_DEB_LIST="$(ls -l ../packages/media/${SOC}/*/*.deb 2>/dev/null | awk '{print $5, $NF}' || true)"
+MEDIA_FP="$(fp_of "modules=[${MEDIA_MODULES}] soc=${SOC} debs=[${MEDIA_DEB_LIST}]")"
+if [[ -z ${MEDIA_MODULES} ]]; then
+        echo "$(mode_of) MEDIA_STACK=none，跳过多媒体能力栈"
+elif stage_done media && stage_fp_ok media "${MEDIA_FP}"; then
+        echo "$(mode_of) 跳过多媒体阶段（MEDIA_STACK 与包均未变）"
+else
+        # 逐模块检查包是否到位（缺包直接中止，不要产出"半套"镜像）
+        for _mod in ${MEDIA_MODULES}; do
+                if ! ls ../packages/media/${SOC}/${_mod}/*.deb >/dev/null 2>&1; then
+                        echo "!! MEDIA_STACK 需要模块 '${_mod}'，但 packages/media/${SOC}/${_mod}/ 下没有 deb"
+                        echo "   该 SoC/模块还没在该阶段入库（见 packages/media/README.md 与 docs/multimedia-adaptation-plan.md）"
+                        exit 1
+                fi
+        done
+        mkdir -p ${chroot_dir}/tmp/media
+        rm -f ${chroot_dir}/tmp/media/*.deb
+        for _mod in ${MEDIA_MODULES}; do
+                cp -f ../packages/media/${SOC}/${_mod}/*.deb ${chroot_dir}/tmp/media/
+        done
+        echo "$(mode_of) 多媒体源包: $(basename -a ${chroot_dir}/tmp/media/*.deb 2>/dev/null | tr '\n' ' ')"
+
+        cat <<'MEOF' | chroot ${chroot_dir} /bin/bash
+set -eE
+trap 'echo Error: in $0 on line $LINENO' ERR
+echo "[media] ---- 安装多媒体用户态包 ----"
+shopt -s nullglob
+debs=(/tmp/media/*.deb)
+shopt -u nullglob
+if [ ${#debs[@]} -eq 0 ]; then
+	echo "[media] /tmp/media 下没有 deb —— 异常退出"
+	exit 1
+fi
+# 用 apt 装本地 deb（会解依赖），而不是 dpkg -i：后者缺依赖也看不出来。
+# 这些 vendor 包多是"只有 Depends: systemd"或干脆没有，apt 失败才真正暴露问题。
+if ! apt-get -y install "${debs[@]}"; then
+	echo "[media] apt-get install 失败，退回 dpkg -i + apt-get -f install"
+	dpkg -i "${debs[@]}"
+	apt-get -y -f install
+fi
+echo "[media] 已安装:"
+dpkg-query -W -f='[media]   ${Package} ${Version}\n' "${debs[@]}" 2>/dev/null || true
+rm -rf /tmp/media
+echo "[media] 安装完成"
+MEOF
+        rm -rf ${chroot_dir}/tmp/media
+
+        # ── 阶段自证：致命项中止，卫生类只告警 ──────────────────────────
+        MEDIA_FATAL=0
+        media_fatal() { echo "[media][FATAL] $*"; MEDIA_FATAL=1; }
+
+        if [[ " ${MEDIA_MODULES} " == *" rga "* ]]; then
+                RGA_VER="$(chroot ${chroot_dir} dpkg-query -W -f='${Version}' librga2 2>/dev/null || true)"
+                case "${RGA_VER}" in
+                        2.*) echo "[media][OK]   librga2 = ${RGA_VER}" ;;
+                        *)   media_fatal "librga2 未安装或版本异常（=${RGA_VER:-未安装}）" ;;
+                esac
+                if chroot ${chroot_dir} ldconfig -p 2>/dev/null | grep -qE 'lib.*rga\.so'; then
+                        echo "[media][OK]   ldconfig 可见 RGA 库: $(chroot ${chroot_dir} ldconfig -p 2>/dev/null | awk '/rga\.so/{print $1" -> "$NF; exit}')"
+                else
+                        media_fatal "ldconfig 看不到 RGA 用户态库（librga.so 未进默认搜索路径）"
+                fi
+                if chroot ${chroot_dir} bash -c 'f=$(ls /usr/lib/aarch64-linux-gnu/librga.so* 2>/dev/null | head -1); [ -n "$f" ] && ldd "$f" 2>/dev/null | grep -q "not found"'; then
+                        media_fatal "librga 依赖缺失（ldd 有 not found）"
+                else
+                        echo "[media][OK]   librga 依赖完整（ldd 无 not found）"
+                fi
+        fi
+
+        if [[ ${MEDIA_FATAL} != 0 ]]; then
+                echo ""
+                echo "!! 多媒体阶段自证未通过 —— 拒绝产出这样的镜像"
+                exit 1
+        fi
+
+        stage_mark media "${MEDIA_FP}"
+fi
+
 # ── 阶段 3：swapfile（幂等：存在且刚好 2GB 就跳过，省掉一次 2GB dd）──────
 SWAP_BYTES="$(stat -c %s ${chroot_dir}/swapfile 2>/dev/null || echo 0)"
 if [[ "${SWAP_BYTES}" == "2147483648" ]]; then
@@ -818,6 +940,9 @@ cp ${overlay_dir}/etc/systemd/system/systemd-networkd-wait-online.service.d/over
 
 # Fix the problem of network interface order change
 cp ${overlay_dir}/etc/udev/rules.d/80-net-setup-link.rules ${chroot_dir}/etc/udev/rules.d/80-net-setup-link.rules
+
+# 多媒体设备节点权限（/dev/rga 等），见 overlay 里该文件的注释
+cp ${overlay_dir}/etc/udev/rules.d/99-rockchip-media.rules ${chroot_dir}/etc/udev/rules.d/99-rockchip-media.rules
 
 # Use gzip compression for the initrd
 cp ${overlay_dir}/etc/initramfs-tools/conf.d/compression.conf ${chroot_dir}/etc/initramfs-tools/conf.d/compression.conf
