@@ -12,6 +12,14 @@
 
 ---
 
+## 实施进度
+
+| 日期 | 内容 |
+|---|---|
+| 2026-12-26 | **阶段 0 + 阶段 1（RGA）落地**：新增 `config/media-stack.conf`、`scripts/build-rootfs.sh` 阶段 2.6、`packages/media/{rk3588,rk356x}/rga/`（SDK 的 `librga2`/`librga-dev` 2.2.0-1，sha256 见各目录 README）、`overlay/etc/udev/rules.d/99-rockchip-media.rules`、`scripts/check-media.sh` + `scripts/media-tests/rga_check.c`、`docs/media.md`；移除 `packages/arm64` 里旧多媒体 deb（rkaiq 5.0x4.1、rkisp 2.2.0、librga、mpp/demos、build-ffmpeg.sh）。构建机（rk356x）增量构建通过：`[media][OK] librga2 = 2.2.0-1` / `ldconfig 可见 librga.so.2` / `ldd 无 not found`，chroot 内 `gcc -lrga` 编译 `rga_check.c` 成功。**待办**：rk356x 板上跑 `check-media.sh --module rga`；rk3588 需要其 boot 三件套 + linux-image.deb 后才能构建验证；rk3576 的 rga 包在阶段 5 补。 |
+
+---
+
 ## 0. 本次核对得到的三个结论
 
 1. **内核侧不用重编（就 defconfig 而言）**：三份 defconfig 里 RKNpu、MPP（含解码/编码/AV1）、RGA、ISP、CIF、ISPP、dma-heap、IOMMU 全部为 `=y`，6 个 sensor 驱动也是 `=y`。阶段 0 只需拿实机 `/boot/config-6.1.99-<SOC>` 对一次即可闭环。
