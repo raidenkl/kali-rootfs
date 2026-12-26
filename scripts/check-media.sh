@@ -234,7 +234,7 @@ check_vpu() {
 	[[ -n "$lib" ]] && ok "ldconfig 命中: ${lib}" || warn "ldconfig 找不到 librockchip_vpu.so（librockchip-vpu0 未装？）"
 
 	local t
-	for t in mpi_info_test mpi_dec_test mpi_enc_test; do
+	for t in mpp_info_test mpi_dec_test mpi_enc_test; do
 		if [[ -x "/usr/bin/${t}" ]]; then
 			ok "工具 /usr/bin/${t}"
 		else
@@ -264,17 +264,17 @@ check_vpu() {
 	fi
 
 	sec "VPU — L3 实测（硬编硬解）"
-	# mpi_info_test 不需要参数，打印 MPP 版本与芯片能力；成功与否只看退出码
-	if command -v mpi_info_test >/dev/null 2>&1; then
+	# mpp_info_test 不需要参数，打印 MPP 版本与芯片能力；成功与否只看退出码
+	if command -v mpp_info_test >/dev/null 2>&1; then
 		local info_out info_rc
-		info_out="$(mpi_info_test 2>&1)"; info_rc=$?
+		info_out="$(mpp_info_test 2>&1)"; info_rc=$?
 		if [[ $info_rc -eq 0 ]]; then
-			ok "mpi_info_test 通过: $(echo "$info_out" | grep -iE 'mpp version|chip' | head -3 | tr '\n' ' ')"
+			ok "mpp_info_test 通过: $(echo "$info_out" | grep -iE 'mpp version|chip' | head -3 | tr '\n' ' ')"
 		else
-			warn "mpi_info_test 返回 ${info_rc}（输出: $(echo "$info_out" | tail -3 | tr '\n' ' ')）"
+			warn "mpp_info_test 返回 ${info_rc}（输出: $(echo "$info_out" | tail -3 | tr '\n' ' ')）"
 		fi
 	else
-		warn "没有 mpi_info_test，跳过"
+		warn "没有 mpp_info_test，跳过"
 	fi
 
 	if ! command -v gst-launch-1.0 >/dev/null 2>&1; then

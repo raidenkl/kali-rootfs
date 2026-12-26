@@ -17,7 +17,7 @@
 | 日期 | 内容 |
 |---|---|
 | 2026-12-26 | **阶段 0 + 阶段 1（RGA）落地**：新增 `config/media-stack.conf`、`scripts/build-rootfs.sh` 阶段 2.6、`packages/media/{rk3588,rk356x}/rga/`（SDK 的 `librga2`/`librga-dev` 2.2.0-1，sha256 见各目录 README）、`overlay/etc/udev/rules.d/99-rockchip-media.rules`、`scripts/check-media.sh` + `scripts/media-tests/rga_check.c`、`docs/media.md`；移除 `packages/arm64` 里旧多媒体 deb（rkaiq 5.0x4.1、rkisp 2.2.0、librga、mpp/demos、build-ffmpeg.sh）。构建机（rk356x）增量构建通过：`[media][OK] librga2 = 2.2.0-1` / `ldconfig 可见 librga.so.2` / `ldd 无 not found`，chroot 内 `gcc -lrga` 编译 `rga_check.c` 成功。**待办**：rk356x 板上跑 `check-media.sh --module rga`；rk3588 需要其 boot 三件套 + linux-image.deb 后才能构建验证；rk3576 的 rga 包在阶段 5 补。 |
-| 2026-12-26 | **阶段 2–4（VPU / NPU / 摄像头 3A）在 rk356x 落地**：`packages/media/rk356x/` 新增 `vpu/`（SDK mpp 1.5.0 四个 deb + gstreamer1.0-rockchip1 1.14-4）、`npu/`（rknpu2.tar 原样入库，阶段 2.6 解包到 `/`）、`camera/`（camera_engine_rkaiq_rk3568 6.9.0，37 个 IQ 文件，imx415 一份 `imx415_CMK-OT1522-FG3_CS-P1150-IRC-8M-FAU.json`）；阶段 2.6 支持 deb/tar、camera 装 v4l-utils+psmisc、vpu 装 gstreamer1.0-tools、enable rkaiq_3A.service，并新增 vpu/npu/camera 自证；overlay 补 `88-rockchip-camera.rules`、`99-rockchip-media.rules` 扩展（VPU/dma-heap）、`profile.d/gst.sh`；`check-media.sh` 扩到 rga/vpu/npu/camera 四模块。uEnv 里 imx415 overlay 按用户决定**不自动改**，文档给出手工步骤（LubanCat-1 CSI0 取消注释 `rk356x-lubancat-csi0-imx415-3840x2160-15fps-overlay.dtbo`）。rk356x 全量重建并由 `MEDIA_STACK=all` 出 update.img。 |
+| 2026-12-26 | **阶段 2–4（VPU / NPU / 摄像头 3A）在 rk356x 落地**：`packages/media/rk356x/` 新增 `vpu/`（SDK mpp 1.5.0 四个 deb + gstreamer1.0-rockchip1 1.14-4）、`npu/`（rknpu2.tar 原样入库，阶段 2.6 解包到 `/`）、`camera/`（camera_engine_rkaiq_rk3568 6.9.0，36 个 IQ 文件，imx415 一份 `imx415_CMK-OT1522-FG3_CS-P1150-IRC-8M-FAU.json`）；阶段 2.6 支持 deb/tar、camera 装 v4l-utils+psmisc、vpu 装 gstreamer1.0-tools、enable rkaiq_3A.service，并新增 vpu/npu/camera 自证；overlay 补 `88-rockchip-camera.rules`、`99-rockchip-media.rules` 扩展（VPU/dma-heap）、`profile.d/gst.sh`；`check-media.sh` 扩到 rga/vpu/npu/camera 四模块。uEnv 里 imx415 overlay 按用户决定**不自动改**，文档给出手工步骤（LubanCat-1 CSI0 取消注释 `rk356x-lubancat-csi0-imx415-3840x2160-15fps-overlay.dtbo`）。rk356x 全量重建并由 `MEDIA_STACK=all` 出 update.img。 |
 
 ---
 
@@ -194,7 +194,7 @@
 | NPU | 6 TOPS / librknnrt 2.3.0 | 6 TOPS / 同名包，模型用 `RK3576/` 子目录 | 0.8 TOPS；模型目录 `RK3566_RK3568/`；**能力需用实际跑分判定** |
 | VPU | 支持 AV1 解码；MPP 1.5.0 | 支持 AV1 解码、有 VPSS | 无 AV1 硬解（硬件层面）；VPU 能力偏老；无 JPGENC |
 | RGA | librga2 2.2.0 + RGA3（procfs 可看） | librga2 2.2.0 | librga2 2.2.0（RGA2） |
-| 摄像头引擎 | `camera_engine_rkaiq_rk3588` **6.9.0**，14 个 JSON iqfile | `camera_engine_rkaiq_rk3576` **6.9.0**，12 个 JSON iqfile，多一个 `dumpcam` 工具 | `camera_engine_rkaiq_rk3568` **6.9.0**，37 个 JSON iqfile |
+| 摄像头引擎 | `camera_engine_rkaiq_rk3588` **6.9.0**，14 个 JSON iqfile | `camera_engine_rkaiq_rk3576` **6.9.0**，12 个 JSON iqfile，多一个 `dumpcam` 工具 | `camera_engine_rkaiq_rk3568` **6.9.0**，36 个 JSON iqfile |
 | 相机模组匹配要点 | imx415 对应 `imx415_CMK-OT2022-PX1_IR0147-50IRC-8M-F20`；其余 4 个与板载丝印/模组同名 | 同 rk3588（imx415 也是 CMK-OT2022-PX1） | **imx415 的 iqfile 是 `imx415_CMK-OT1522-FG3_CS-P1150-IRC-8M-FAU`**，与 3588/3576 不同模组；其余 4 个同系列名 |
 | 传感器 defconfig | gc08a8/gc2053/gc4653/gc8034/imx415/ov8858 + sc4336 | 同左 | gc08a8/gc2053/gc4653/gc8034/imx415/ov8858（无 sc4336） |
 | 内核侧已启用 | 全部 =y | 同左 | 同左 |
@@ -396,7 +396,7 @@
 
 提前准备：
 
-- 包：`camera_engine_rkaiq_rk3568` 6.9.0（37 个 iqfile；注意 imx415 的模组名是 `CMK-OT1522-FG3_CS-P1150-IRC-8M-FAU`）；mpp/rga/librknnrt 同上；模型 `RK3566_RK3568/mobilenet_v1.rknn`。
+- 包：`camera_engine_rkaiq_rk3568` 6.9.0（36 个 iqfile；注意 imx415 的模组名是 `CMK-OT1522-FG3_CS-P1150-IRC-8M-FAU`）；mpp/rga/librknnrt 同上；模型 `RK3566_RK3568/mobilenet_v1.rknn`。
 - 控制器差异：无 AV1、无 JPGENC、NPU 仅 0.8 TOPS、VPU 能力较弱——验收阈值相应调整。
 
 验收标准：四模块逐项通过（阈值按能力表）；文档列出 rk356x「不支持/受限」清单（AV1、高分辨率编码、NPU 模型范围）。

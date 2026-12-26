@@ -755,7 +755,7 @@ MEOF
                 else
                         echo "[media][OK]   librockchip_mpp 依赖完整（ldd 无 not found）"
                 fi
-                for _t in mpi_info_test mpi_dec_test mpi_enc_test; do
+                for _t in mpp_info_test mpi_dec_test mpi_enc_test; do
                         if chroot ${chroot_dir} test -x /usr/bin/${_t}; then
                                 echo "[media][OK]   测试工具 /usr/bin/${_t}"
                         else

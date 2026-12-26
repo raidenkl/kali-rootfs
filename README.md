@@ -186,7 +186,7 @@ SOC=rk3588 MEDIA_STACK=rga bash build/docker/build.sh
 | `rga` | librga2 + librga-dev（`/dev/rga`） | rk3588 / rk356x |
 | `vpu` | MPP 1.5.0 + mpp-demos + gstreamer1.0-rockchip1 | rk356x |
 | `npu` | rknpu2（librknnrt 2.3.0 + rknn_common_test + 模型） | rk356x |
-| `camera` | camera-engine-rkaiq 6.9.0 + 37 个 IQ 文件（隐含 `rga`） | rk356x |
+| `camera` | camera-engine-rkaiq 6.9.0 + 36 个 IQ 文件（隐含 `rga`） | rk356x |
 | `all` | 上面四个 | rk356x 可用（rk3588 只有 rga） |
 
 `camera` 隐含 `rga`。包按 SoC 放在 `packages/media/<SOC>/<module>/`，构建在「阶段 2.6」处理并自证，

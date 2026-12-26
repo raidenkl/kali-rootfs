@@ -41,7 +41,7 @@ SOC=rk356x MEDIA_STACK="rga vpu" bash build/docker/build.sh
 | 模块 | 检查 |
 |---|---|
 | rga | `librga2` 版本 2.x；`ldconfig -p` 有 `librga.so`；`ldd` 无 `not found` |
-| vpu | `librockchip-mpp1` 1.x；`ldconfig` 有 `librockchip_mpp.so`；`ldd` 无缺失；`mpi_info_test`/`mpi_dec_test`/`mpi_enc_test` 在位；`libgstrockchipmpp.so` 在位；`gst-inspect-1.0 rockchipmpp` 可加载（失败只 WARN） |
+| vpu | `librockchip-mpp1` 1.x；`ldconfig` 有 `librockchip_mpp.so`；`ldd` 无缺失；`mpp_info_test`/`mpi_dec_test`/`mpi_enc_test` 在位；`libgstrockchipmpp.so` 在位；`gst-inspect-1.0 rockchipmpp` 可加载（失败只 WARN） |
 | npu | `/usr/lib/librknnrt.so` 在位且 `ldd` 无缺失；`rknn_common_test` 可执行；`/usr/share/model/<SoC>/mobilenet_v1.rknn` 在位 |
 | camera | `camera-engine-rkaiq` 已装；`rkaiq_3A_server` 可执行；`/etc/iqfiles/*.json` 数量 > 0（且有 `imx415_*.json`）；`ldconfig` 有 `librkaiq.so`；`ldd` 无缺失；`rkaiq_3A.service` 已 enable；`v4l2-ctl`/`media-ctl` 在位（缺只 WARN） |
 
@@ -67,7 +67,7 @@ sudo bash scripts/check-media.sh --no-test          # 只做静态检查
 | 模块 | L1 | L2 | L3 |
 |---|---|---|---|
 | rga | `/dev/rga`、权限 `660 root:video`、内核配置 | `librga2`、`ldconfig`、`ldd` | 编译运行 `scripts/media-tests/rga_check.c`（搬运/转格式/缩放/dmabuf） |
-| vpu | `/dev/mpp_service` 等节点、dmesg、`CONFIG_ROCKCHIP_MPP_SERVICE` | `librockchip-mpp1`、`ldconfig`、`ldd`、`mpi_*_test`、gst-rockchip 插件 | `mpi_info_test`；`gst-launch` 1920×1080 NV12 硬编 60 帧 H.264，再把该文件硬解到 `fakesink` |
+| vpu | `/dev/mpp_service` 等节点、dmesg、`CONFIG_ROCKCHIP_MPP_SERVICE` | `librockchip-mpp1`、`ldconfig`、`ldd`、`mpi_*_test`、gst-rockchip 插件 | `mpp_info_test`；`gst-launch` 1920×1080 NV12 硬编 60 帧 H.264，再把该文件硬解到 `fakesink` |
 | npu | dmesg rknpu、`/sys/kernel/debug/rknpu/version`、`CONFIG_ROCKCHIP_RKNPU` | `librknnrt.so` 版本、`ldd`、`rknn_common_test`、模型（按 `compatible` 选 RK3566_RK3568 等） | `rknn_common_test <model> dog_224x224.jpg 10` |
 | camera | dmesg imx415/rkisp/rkcif、`/dev/media*`、`/dev/video-camera0`、`media-ctl -p` 拓扑、`CONFIG_VIDEO_ROCKCHIP_ISP` | `camera-engine-rkaiq` 版本、`rkaiq_3A_server`、服务 enabled/active、`/etc/iqfiles/imx415_*.json`、`librkaiq.so`、udev 规则、`v4l2-ctl`/`media-ctl` | `v4l2-ctl` 抓 5 帧 640×480 NV12（期望 2,304,000 字节）；失败回退 `gst-launch v4l2src num-buffers=30 ! fakesink` |
 
@@ -110,7 +110,7 @@ ls /dev/media* /dev/video-camera0
 [media][OK]   librockchip-mpp1 = 1.5.0-1
 [media][OK]   ldconfig 可见 MPP 库: librockchip_mpp.so.0 -> /usr/lib/aarch64-linux-gnu/librockchip_mpp.so.0
 [media][OK]   librockchip_mpp 依赖完整（ldd 无 not found）
-[media][OK]   测试工具 /usr/bin/mpi_info_test
+[media][OK]   测试工具 /usr/bin/mpp_info_test
 [media][OK]   测试工具 /usr/bin/mpi_dec_test
 [media][OK]   测试工具 /usr/bin/mpi_enc_test
 [media][OK]   gst-rockchip 插件 libgstrockchipmpp.so 已安装
@@ -121,7 +121,7 @@ ls /dev/media* /dev/video-camera0
 [media][OK]   模型 /usr/share/model/RK3566_RK3568/mobilenet_v1.rknn
 [media][OK]   camera-engine-rkaiq = 6.9.0
 [media][OK]   /usr/bin/rkaiq_3A_server
-[media][OK]   IQ 文件 /etc/iqfiles/*.json: 37 个
+[media][OK]   IQ 文件 /etc/iqfiles/*.json: 36 个
 [media][OK]   imx415 的 IQ 文件: imx415_CMK-OT1522-FG3_CS-P1150-IRC-8M-FAU.json
 [media][OK]   ldconfig 可见 librkaiq.so
 [media][OK]   librkaiq.so 依赖完整（ldd 无 not found）

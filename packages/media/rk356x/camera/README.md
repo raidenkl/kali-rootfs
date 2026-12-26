@@ -10,7 +10,7 @@
 内容：
 
 - `/usr/bin/rkaiq_3A_server`、`rkaiq_tool_server`，`/usr/lib/librkaiq.so`（注意装在 `/usr/lib/` 而不是 `aarch64-linux-gnu/`）
-- `/etc/iqfiles/*.json`：37 个传感器 IQ 文件；**imx415 只有一份**：
+- `/etc/iqfiles/*.json`：36 个传感器 IQ 文件；**imx415 只有一份**：
   `imx415_CMK-OT1522-FG3_CS-P1150-IRC-8M-FAU.json`
 - `rkaiq_3A.service`（`/lib/systemd/system/`），且 deb 已带 `sysinit.target.wants` 软链（开机随 sysinit 启动）
 - `/etc/init.d/rkaiq_3A.sh`（service 的启动脚本，stop 分支用 `killall`，故构建期补装 `psmisc`）

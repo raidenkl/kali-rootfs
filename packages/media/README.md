@@ -14,7 +14,7 @@ packages/media/
 │   ├── rga/          与 rk3588 同一份 arm64 包
 │   ├── vpu/          librockchip-mpp1/-dev/vpu0 + rockchip-mpp-demos + gstreamer1.0-rockchip1
 │   ├── npu/          rknpu2.tar（librknnrt 2.3.0 + rknn_common_test + 四颗 SoC 模型）
-│   └── camera/       camera_engine_rkaiq_rk3568（6.9.0，含 37 个 IQ 文件）
+│   └── camera/       camera_engine_rkaiq_rk3568（6.9.0，含 36 个 IQ 文件）
 ```
 
 | SoC | 模块 | 包 | 状态 |
