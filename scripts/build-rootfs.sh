@@ -642,10 +642,28 @@ fi
 # camera 模块另从 Kali 源装 v4l-utils（v4l2-ctl/media-ctl）；vpu 模块装 gstreamer1.0-tools
 # （Kali 基础镜像未预装 gst-launch/gst-inspect，缺它 gst-rockchip 插件无法验证）。
 # 与 GPU 阶段（2.5）同一套做法：独立阶段指纹 + 构建期自证（致命项 exit 1）。
-# 当前已入库：rk356x 的 rga / vpu / npu / camera；rk3588 只有 rga（阶段 2-4 再补）。
+# 当前已入库：rk3588 与 rk356x 的 rga / vpu / npu / camera（npu 复用 rk356x/npu 的 rknpu2.tar）；rk3576 待阶段 5。
 # 注意：指纹只含"模块列表 + 包清单（大小/路径）"，不含下面脚本正文 ——
 #       改了本段命令后要 rm -f build/.build-state/stages/media.{done,fp} 才会重跑。
-MEDIA_DEB_LIST="$(ls -l ../packages/media/${SOC}/*/*.deb ../packages/media/${SOC}/*/*.tar 2>/dev/null | awk '{print $5, $NF}' || true)"
+# 模块包目录：优先 packages/media/<SOC>/<module>/；npu 例外 —— rknpu2.tar 一个包里就带
+# 四颗 SoC 的模型（RK3588/RK3576/RK3566_RK3568/RK3562），rk3588/npu 不重复入库，
+# 缺包时复用 rk356x/npu（用户决定，省 32MB）。
+media_src() {
+        local soc="$1" mod="$2"
+        if ls ../packages/media/${soc}/${mod}/*.deb >/dev/null 2>&1 \
+           || ls ../packages/media/${soc}/${mod}/*.tar >/dev/null 2>&1; then
+                echo "../packages/media/${soc}/${mod}"
+        elif [[ "${mod}" == "npu" ]] && ls ../packages/media/rk356x/npu/*.tar >/dev/null 2>&1; then
+                echo "../packages/media/rk356x/npu"
+        fi
+}
+MEDIA_DEB_LIST=""
+for _mod in ${MEDIA_MODULES}; do
+        _src="$(media_src "${SOC}" "${_mod}")"
+        if [[ -n "${_src}" ]]; then
+                MEDIA_DEB_LIST="${MEDIA_DEB_LIST} $(ls -l "${_src}"/*.deb "${_src}"/*.tar 2>/dev/null | awk '{print $5, $NF}')"
+        fi
+done
 MEDIA_FP="$(fp_of "modules=[${MEDIA_MODULES}] soc=${SOC} debs=[${MEDIA_DEB_LIST}]")"
 if [[ -z ${MEDIA_MODULES} ]]; then
         echo "$(mode_of) MEDIA_STACK=none，跳过多媒体能力栈"
@@ -654,9 +672,8 @@ elif stage_done media && stage_fp_ok media "${MEDIA_FP}"; then
 else
         # 逐模块检查包是否到位（缺包直接中止，不要产出"半套"镜像）
         for _mod in ${MEDIA_MODULES}; do
-                if ! ls ../packages/media/${SOC}/${_mod}/*.deb >/dev/null 2>&1 \
-                   && ! ls ../packages/media/${SOC}/${_mod}/*.tar >/dev/null 2>&1; then
-                        echo "!! MEDIA_STACK 需要模块 '${_mod}'，但 packages/media/${SOC}/${_mod}/ 下没有 deb/tar"
+                if [[ -z "$(media_src "${SOC}" "${_mod}")" ]]; then
+                        echo "!! MEDIA_STACK 需要模块 '${_mod}'，但 packages/media/${SOC}/${_mod}/ 下没有 deb/tar（npu 会复用 rk356x/npu）"
                         echo "   该 SoC/模块还没在该阶段入库（见 packages/media/README.md 与 docs/multimedia-adaptation-plan.md）"
                         exit 1
                 fi
@@ -664,7 +681,8 @@ else
         mkdir -p ${chroot_dir}/tmp/media
         rm -f ${chroot_dir}/tmp/media/*.deb ${chroot_dir}/tmp/media/*.tar
         for _mod in ${MEDIA_MODULES}; do
-                for _f in ../packages/media/${SOC}/${_mod}/*.deb ../packages/media/${SOC}/${_mod}/*.tar; do
+                _src="$(media_src "${SOC}" "${_mod}")"
+                for _f in "${_src}"/*.deb "${_src}"/*.tar; do
                         [[ -e "${_f}" ]] && cp -f "${_f}" ${chroot_dir}/tmp/media/
                 done
         done

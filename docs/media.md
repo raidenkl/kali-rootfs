@@ -1,8 +1,9 @@
 # 多媒体能力（RGA / VPU / NPU / 摄像头 3A）
 
-状态（2026-12-26）：**计划书阶段 1–4 已在 rk356x 上落地**——RGA、VPU、NPU、摄像头 3A 四个模块
-都有用户态包、构建期自证和板卡分层自检。rk3588 目前只有 RGA（vpu/npu/camera 的包待补）；
-rk3576 在阶段 5 补齐。路线图见 [multimedia-adaptation-plan.md](multimedia-adaptation-plan.md)。
+状态（2026-12-28）：**计划书阶段 1–4 已在 rk3588 与 rk356x 上落地**——RGA、VPU、NPU、摄像头 3A
+四个模块都有用户态包、构建期自证和板卡分层自检（rk356x 已在 LubanCat-1 上实测通过；
+rk3588 板卡验证待烧录）。rk3576 在阶段 5 补齐。路线图见
+[multimedia-adaptation-plan.md](multimedia-adaptation-plan.md)。
 
 ## 开关与构建
 
@@ -12,18 +13,18 @@ rk3576 在阶段 5 补齐。路线图见 [multimedia-adaptation-plan.md](multime
 |---|---|---|
 | `none`（默认） | 不装 | 可用 |
 | `rga` | `librga2` + `librga-dev` | rk3588 / rk356x 已实现 |
-| `vpu` | `librockchip-mpp1/-dev/vpu0` + `rockchip-mpp-demos` + `gstreamer1.0-rockchip1` | rk356x 已实现 |
-| `npu` | `rknpu2.tar`（`librknnrt` + `rknn_common_test` + 模型） | rk356x 已实现 |
-| `camera` | `camera-engine-rkaiq`（6.9.0）+ IQ 文件；隐含 `rga` | rk356x 已实现 |
-| `all` | 等价 `rga vpu npu camera` | rk356x 可用（rk3588 会因缺包报错） |
+| `vpu` | `librockchip-mpp1/-dev/vpu0` + `rockchip-mpp-demos` + `gstreamer1.0-rockchip1` | rk3588 / rk356x 已实现 |
+| `npu` | `rknpu2.tar`（`librknnrt` + `rknn_common_test` + 模型） | rk3588 / rk356x 已实现（共用 rk356x/npu 的 tar） |
+| `camera` | `camera-engine-rkaiq`（6.9.0）+ IQ 文件；隐含 `rga` | rk3588 / rk356x 已实现 |
+| `all` | 等价 `rga vpu npu camera` | rk3588 / rk356x 可用 |
 
 ```bash
-# 一次装全四个模块（rk356x）
-SOC=rk356x MEDIA_STACK=all bash build/docker/build.sh
+# 一次装全四个模块（rk3588 / rk356x）
+SOC=rk3588 MEDIA_STACK=all bash build/docker/build.sh
 SOC=rk356x MEDIA_STACK=all INCREMENTAL=1 bash scripts/build-rootfs.sh
 
 # 只装某几个
-SOC=rk356x MEDIA_STACK="rga vpu" bash build/docker/build.sh
+SOC=rk3588 MEDIA_STACK="rga vpu" bash build/docker/build.sh
 ```
 
 ## 阶段 2.6 做了什么
@@ -76,8 +77,10 @@ sudo bash scripts/check-media.sh --no-test          # 只做静态检查
 
 ## 摄像头（imx415）首次使用前：手工启用设备树 overlay
 
-按用户决定，**镜像只装软件、不改 uEnv**。rk356x 的 `boot.img` 里摄像头 overlay 是注释状态，
-首次使用 imx415 前需要手动打开（以 **LubanCat-1、CSI0** 为例）：
+按用户决定，**镜像只装软件、不改 uEnv**。`boot.img` 里摄像头 overlay 是注释状态，
+首次使用 imx415 前需要手动打开。
+
+**rk356x（LubanCat-1、CSI0）**：
 
 ```bash
 # 1) 确认当前 uEnv（首启后 /boot/uEnv/uEnv.txt 是指向 uEnvLubanCat1.txt 的软链）
@@ -91,6 +94,21 @@ sudo reboot
 > 也可以手写通用版 `rk356x-lubancat-csi0-imx415-overlay.dtbo`（boot.img 的 `dtb/overlay/` 里也有）；
 > SDK 的 uEnv 注释行给的是固定 4K@15fps 版本，建议先用它。
 > 若板卡是 LubanCat-2，uEnv 是 `uEnvLubanCat2.txt`；文件位置相同（都通过 `/boot/uEnv/uEnv.txt` 软链）。
+
+**rk3588（LubanCat-5、cam0）**：
+
+```bash
+ls -l /boot/uEnv/uEnv.txt                     # 首启后应指向 uEnvLubanCat5.txt
+# 取消注释 cam0 的 imx415 overlay（uEnvLubanCat5.txt 第 57 行附近）
+sudo sed -i 's|^#dtoverlay=/dtb/overlay/rk3588-lubancat-5-cam0-imx415-3840x2160-30fps-overlay.dtbo|dtoverlay=/dtb/overlay/rk3588-lubancat-5-cam0-imx415-3840x2160-30fps-overlay.dtbo|' /boot/uEnv/uEnv.txt
+grep -n 'cam0-imx415' /boot/uEnv/uEnv.txt      # 应看到一行没有 # 开头
+sudo reboot
+```
+
+> rk3588 的 uEnv 里 cam0 段有两行 imx415：`...-imx415-3840x2160-30fps-overlay.dtbo`（推荐先用）
+> 和 `...-imx415-1920x1080-60fps-overlay.dtbo`；boot.img 的 `dtb/overlay/` 里还有通用版
+> `rk3588-lubancat-5-cam0-imx415-overlay.dtbo`。其他板型/口（LubanCat-4、5IO、cam1~cam5）按名字对应替换。
+> 注意 rk3588 的 imx415 IQ 文件名与 rk3568 不同（见下方「已知限制」）。
 
 重启后确认 sensor 被识别、摄像头设备出现：
 
@@ -132,8 +150,11 @@ ls /dev/media* /dev/video0
 
 ## 已知限制与注意
 
-- **包覆盖范围**：`rga` 有 rk3588 与 rk356x；`vpu`/`npu`/`camera` 目前只有 rk356x。
-  `rk3588` 配 `MEDIA_STACK=vpu` 等会因缺包在构建期报错（待补包）；`rk3576` 全部待阶段 5。
+- **包覆盖范围**：rk3588 与 rk356x 的 `rga` / `vpu` / `npu` / `camera` 都已入库；`rk3576` 全部待阶段 5。
+  其中 NPU 的 `rknpu2.tar`（32MB，一个包带四颗 SoC 的模型）只在 `packages/media/rk356x/npu/` 放一份，
+  rk3588 不重复入库，阶段 2.6 的 `media_src()` 在 `rk3588/npu` 缺包时回退到 `rk356x/npu`。
+- **rk3588 的 imx415 IQ 文件**：`imx415_CMK-OT2022-PX1_IR0147-50IRC-8M-F20.json`（rk3568 是
+  `imx415_CMK-OT1522-FG3_CS-P1150-IRC-8M-FAU.json`，料号不同）。rk3588 的 rkaiq 包共 14 个 IQ。
 - **GStreamer 插件只有解码元素**：`gstreamer1.0-rockchip1` 1.14-4 实际只提供 3 个元素 ——
   `mppvideodec`（H.264/H.265/VP9 等解码）、`mppjpegdec`、`mppvpxalphadecodebin`，**没有 `mpph264enc`
   之类的编码元素**（SDK 测试脚本里 `mpph264enc` 的命令在这个包上跑不起来：`no element "mpph264enc"`）。

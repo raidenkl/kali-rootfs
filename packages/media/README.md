@@ -9,27 +9,34 @@
 
 ```
 packages/media/
-├── rk3588/rga/       librga2 + librga-dev（librga.so.2.1.0）
-├── rk356x/
-│   ├── rga/          与 rk3588 同一份 arm64 包
-│   ├── vpu/          librockchip-mpp1/-dev/vpu0 + rockchip-mpp-demos + gstreamer1.0-rockchip1
-│   ├── npu/          rknpu2.tar（librknnrt 2.3.0 + rknn_common_test + 四颗 SoC 模型）
-│   └── camera/       camera_engine_rkaiq_rk3568（6.9.0，含 36 个 IQ 文件）
+├── rk3588/
+│   ├── rga/          librga2 + librga-dev
+│   ├── vpu/          mpp 1.5.0 四个 deb + gstreamer1.0-rockchip1（与 rk356x 同一份）
+│   ├── npu/          只有 README —— rknpu2.tar 复用 rk356x/npu（不重复入库，省 32MB）
+│   └── camera/       camera_engine_rkaiq_rk3588（6.9.0，14 个 IQ）
+└── rk356x/
+    ├── rga/          与 rk3588 同一份 arm64 包
+    ├── vpu/          与 rk3588 同一份 mpp/gst 包
+    ├── npu/          rknpu2.tar（32MB，四颗 SoC 模型共用；rk3588 也用它）
+    └── camera/       camera_engine_rkaiq_rk3568（6.9.0，36 个 IQ）
 ```
 
 | SoC | 模块 | 包 | 状态 |
 |---|---|---|---|
-| rk3588 | `rga` | `librga2_2.2.0-1_arm64.deb`、`librga-dev_2.2.0-1_arm64.deb` | 已入库 |
-| rk356x | `rga` | 同上（同一份 arm64 包） | 已入库 |
-| rk356x | `vpu` | `librockchip-mpp1` 等 5 个 deb | 已入库（计划书阶段 2） |
-| rk356x | `npu` | `rknpu2.tar`（32 MB） | 已入库（计划书阶段 3） |
-| rk356x | `camera` | `camera_engine_rkaiq_rk3568_arm64.deb` | 已入库（计划书阶段 4） |
-| rk3588 | `vpu` / `npu` / `camera` | — | 待补（阶段 2–4 的 rk3588 物料） |
-| rk3576 | 全部 | — | 待补（阶段 5） |
+| rk3588 | `rga` | `librga2` + `librga-dev` 2.2.0-1 | 已入库（待板上验收） |
+| rk3588 | `vpu` | mpp 1.5.0 四个 deb + gstreamer1.0-rockchip1 1.14-4 | 已入库（待板上验收） |
+| rk3588 | `npu` | 复用 `rk356x/npu/rknpu2.tar`（阶段 2.6 `media_src()` 回退） | 已入库（待板上验收） |
+| rk3588 | `camera` | `camera_engine_rkaiq_rk3588_arm64.deb` 6.9.0 | 已入库（待板上验收） |
+| rk356x | `rga` | 同 rk3588 | 已入库，板上已验证 |
+| rk356x | `vpu` | 同 rk3588 | 已入库，板上已验证 |
+| rk356x | `npu` | `rknpu2.tar`（32MB） | 已入库，板上已验证 |
+| rk356x | `camera` | `camera_engine_rkaiq_rk3568_arm64.deb` 6.9.0 | 已入库，板上已验证 |
+| rk3576 | 全部 | — | 待阶段 5 |
 
 新增模块/SoC 时的约定（与 `packages/gpu/` 一致）：
 
 - 只从 `packages/media/<SOC>/<module>/` 取包（`*.deb` 用 apt 安装，`*.tar` 解包到 `/`），不跨目录混放；
+  唯一例外是 `npu`：如果 `<SOC>/npu/` 为空，阶段 2.6 会回退用 `rk356x/npu/` 的 `rknpu2.tar`（一个包带四颗 SoC 模型）；
 - 每个子目录放一份 `README.md`，写清来源、版本、sha256、许可证、适用 SoC；
 - 构建时 `MEDIA_STACK` 里列出的模块缺包会直接报错中止（不会产出"半套"镜像）。
 
