@@ -56,7 +56,7 @@ packages/gpu/
 | CSF 固件 `mali_csffw.bin` | 包内含（内核对本板惰性） | **包内没有**（Bifrost 无 CSF 环节） |
 | `mali/` 包装库 | EGL / GLESv1 / GLESv2 / GBM / OpenCL / Vulkan | EGL / GLESv1 / GLESv2 / GBM / OpenCL / **wayland-egl** |
 | 无 X 的 GBM/DRM 直出 | ✅ 60fps | ✅ 同机制（`kmscube` 验证） |
-| X11 窗口 / 桌面 GL | ❌ `0x3001`（需厂商补丁 xserver） | ❌ 同（stock Xorg 给不出 mali DRI 设备） |
+| X11 窗口 / 桌面 GL | ⚠ 能初始化但窗口呈现不可靠：会间歇触发 `GPU_SHAREABILITY_FAULT`（见下方「已知问题」）；桌面 GL 走 panfork | ❌ `0x3001`（stock Xorg 给不出 mali DRI 设备） |
 
 > ⚠️ **RK3576 不要期待 Vulkan**：这份 `x11-wayland-gbm` 包里没有 Vulkan 库与 ICD 注册。
 > 构建脚本给 `libMaliVulkan.so.1` 建软链时会因为文件不存在而自动跳过（`[ -e ]` 守卫），属预期。
@@ -77,12 +77,35 @@ packages/gpu/
 
 ```bash
 LD_LIBRARY_PATH=/usr/lib/aarch64-linux-gnu/mali clinfo          # OpenCL
-LD_LIBRARY_PATH=/usr/lib/aarch64-linux-gnu/mali kmscube         # 无 X 的 DRM 直出
-env -u DISPLAY LD_LIBRARY_PATH=/usr/lib/aarch64-linux-gnu/mali glmark2-es2 --off-screen
+LD_LIBRARY_PATH=/usr/lib/aarch64-linux-gnu/mali kmscube         # 无 X 的 DRM 直出（先停 lightdm）
+LD_LIBRARY_PATH=/usr/lib/aarch64-linux-gnu/mali glmark2-es2 --off-screen   # GLES 压测（需 DISPLAY）
 ```
 
 排查/验证用仓库的 `scripts/libmali-verify.sh`（`--route` 看路由、`--which <程序>`
 看某程序会走哪套、`--nodisp` 是不依赖显示器的探针）。
+
+## 已知问题：不要用窗口模式测 libmali（rk3588 实测）
+
+在 `GPU_STACK=both` 的 rk3588 镜像上（Xorg 跑 panfork/glamor），在桌面里执行
+`LD_LIBRARY_PATH=/usr/lib/aarch64-linux-gnu/mali glmark2-es2`（窗口模式）会间歇出现：
+
+- 帧数从 1400+ 掉到 6~20 FPS，`glmark2 Score` 个位数；
+- `dmesg` 刷 `mali fb000000.gpu: GPU Fault 0x... (GPU_SHAREABILITY_FAULT)`，
+  可能伴随 `KCPU fence signal timeout`、`CS_FATAL ... FATAL_CS_INVALID_INSTRUCTION`；
+- 同一命令加 `--off-screen` 后约 3300 FPS、0 故障；不带 `LD_LIBRARY_PATH` 的
+  `glmark2-es2`（panfork 桌面 GL）约 1400~1500 FPS、0 故障。
+
+即 GPU、内核 kbase（g25p0）与固件本身没问题，问题在 libmali 的 **X11 窗口 surface 呈现路径**
+（g24p0 blob 与 panfork Xorg 共存时不稳定）。因此：
+
+- 桌面 GL / 桌面应用直接用默认路径（panfork），**不要**给 X11 窗口程序加
+  `LD_LIBRARY_PATH=.../mali`；
+- 测 libmali 的 GLES 用 `--off-screen`（仍需要 DISPLAY，x11-gbm 变体要靠 X 初始化 EGL）；
+- 无 X 的 GBM 直出用 `kmscube`（先 `systemctl stop lightdm`）。
+
+另：若 `dmesg` 出现 `Ctx <pid>_0 ... CS_FAULT ... (CS_INHERIT_FAULT)` 持续刷屏（Xorg 的
+panfrost 上下文在窗口重叠/多 GPU 客户端并发渲染后进入故障继承状态，journal 会被刷满），
+`sudo reboot` 即恢复；这属 panfork(mesa 23) 与 kbase g25p0 的兼容性问题，与硬件无关。
 
 ## 换成别的变体 / 别的版本
 

@@ -11,7 +11,7 @@
 #
 # 用法：
 #   sudo bash libmali-verify.sh                 # 只读：谁提供 GL/GLES、blob 与内核 DDK 是否同版本
-#   sudo bash libmali-verify.sh --probe         # 在 X 会话里用 GLES 工具实测（自动处理 XAUTHORITY）
+#   sudo bash libmali-verify.sh --probe         # 在 X 会话里用 GLES 工具实测（libmali 按需路径；压测走 --off-screen）
 #   sudo bash libmali-verify.sh --env <命令…>   # 用显式 LD_LIBRARY_PATH 指向 mali 目录跑命令（A/B 对比）
 #   sudo bash libmali-verify.sh --unwire        # 收敛：注释掉全局 ld.so.conf 的 mali 目录（含备份）
 #   sudo bash libmali-verify.sh --deep          # 深度取证：一次性收齐证据写到 /root/mali-deep.log
@@ -367,7 +367,7 @@ probe() {
 		echo "  两条路："
 		echo "   ① 在 :0 所属的那个会话/用户下运行（上面哪个候选显示可用就用哪个）"
 		echo "   ② 绕开 X 走 GBM（最干净，推荐）：sudo systemctl stop lightdm"
-		echo "      sudo env -u DISPLAY LD_LIBRARY_PATH=$MALI_DIR glmark2-es2 --off-screen"
+		echo "      sudo env -u DISPLAY LD_LIBRARY_PATH=$MALI_DIR kmscube"
 		echo "      sudo dmesg | tail -20 ; sudo systemctl start lightdm"
 		echo
 		read -r -p "  仍要继续跑 GLES 测试吗（结果不可信）？[y/N] " _a
@@ -387,6 +387,9 @@ probe() {
 
 	GLES_OK=0
 	local out rc
+
+	# 默认路径：GPU_STACK=both 时这里是 panfork/Mesa（桌面 GL）；GPU_STACK=libmali|none 时是
+	# Mesa/llvmpipe。两者都不是 libmali —— libmali 只在显式 LD_LIBRARY_PATH=$MALI_DIR 时接管。
 	if command -v es2_info >/dev/null 2>&1; then
 		echo "  --- es2_info（默认库搜索顺序）---"
 		out="$(timeout 20 es2_info 2>&1)"; rc=$?
@@ -394,33 +397,40 @@ probe() {
 		if ! echo "$out" | grep -qi 'GL_RENDERER'; then
 			echo "$out" | tail -5 | sed 's/^/    /'
 		fi
-		if echo "$out" | grep -qiE 'GL_RENDERER.*Mali'; then
-			ok "GLES 走 Mali 硬件"
+		if echo "$out" | grep -qiE 'GL_RENDERER.*Panfrost'; then
+			ok "默认路径的 GLES 走 panfork/Mesa（桌面 GL 路线，属预期）"
+		elif echo "$out" | grep -qiE 'GL_RENDERER.*Mali'; then
+			ok "默认路径的 GLES 走 Mali 硬件（全局注入生效或单栈镜像）"
 			GLES_OK=1
-		elif echo "$out" | grep -q '0x3001'; then
-			if gles_goes_to_mali; then
-				bad "eglInitialize 0x3001 且 GLES 确实指向 libmali —— 见下面版本对照与成因区分"
-			else
-				warn "eglInitialize 0x3001，但当前 GLES 并不走 libmali（板上可能没装闭源驱动）"
-			fi
-		elif ! gles_goes_to_mali; then
-			warn "GLES 走 Mesa（$(echo "$out" | awk -F': ' '/GL_RENDERER/{print $2}')）—— 板上未装 libmali，这是【软件渲染基线】，不是失败"
 		else
-			warn "未能确认 GLES 走 Mali（rc=$rc），看上面的原始输出"
+			warn "默认路径的 GLES 不是 Mali（$(echo "$out" | awk -F': ' '/GL_RENDERER/{print $2}')）—— libmali 需显式 LD_LIBRARY_PATH，下面继续测"
 		fi
 	else
 		warn "没有 es2_info：apt install mesa-utils-extra 后重跑"
 	fi
 
+	# libmali 按需路径（唯一能证明闭源 blob 可用的一步）
 	if [[ -d "$MALI_DIR" ]] && command -v es2_info >/dev/null 2>&1; then
 		echo "  --- es2_info（显式 LD_LIBRARY_PATH=$MALI_DIR）---"
-		out="$(LD_LIBRARY_PATH="$MALI_DIR${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" timeout 20 es2_info 2>&1)"
+		out="$(LD_LIBRARY_PATH="$MALI_DIR${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" timeout 20 es2_info 2>&1)"; rc=$?
 		echo "$out" | grep -iE 'EGL_VERSION|GL_VERSION|GL_RENDERER|arm_release|Error' | sed 's/^/    /'
+		if echo "$out" | grep -qiE 'GL_RENDERER.*Panfrost'; then
+			warn "显式 LD_LIBRARY_PATH 后仍走 Mesa/Panfrost —— 包装库/软链不完整"
+		elif echo "$out" | grep -qiE 'GL_RENDERER.*Mali'; then
+			ok "libmali 按需路径生效：GLES 走 Mali 硬件"
+			GLES_OK=1
+		elif echo "$out" | grep -q '0x3001'; then
+			bad "eglInitialize 0x3001（libmali 按需路径）—— 见下面版本对照与成因区分"
+		elif echo "$out" | grep -qiE 'llvmpipe|Panfrost'; then
+			warn "显式 LD_LIBRARY_PATH 后仍走 Mesa（$(echo "$out" | awk -F': ' '/GL_RENDERER/{print $2}')）—— 包装库/软链不完整"
+		else
+			warn "未能确认 GLES 走 Mali（rc=$rc），看上面的原始输出"
+		fi
 	fi
 
 	if command -v glmark2-es2 >/dev/null 2>&1 && [[ -n "$DISPLAY" ]]; then
-		echo "  --- glmark2-es2（窗口模式，不要用 --off-screen）---"
-		out="$(timeout 240 glmark2-es2 2>&1 | tail -18)"
+		echo "  --- glmark2-es2 --off-screen -b :duration=1（libmali 按需路径，离屏，不经 X11 窗口呈现）---"
+		out="$(LD_LIBRARY_PATH="$MALI_DIR${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" timeout 180 glmark2-es2 --off-screen -b :duration=1 2>&1 | tail -18)"
 		echo "$out" | sed 's/^/    /'
 		echo "$out" | awk '/[Gg]lmark2 Score|Score:/{s=$NF} END{if(s)print "    得分: "s}'
 		echo "$out" | grep -qiE 'arm_release_ver' && echo "    （arm_release_ver 行 = 确实加载了闭源 libmali）"
@@ -428,12 +438,17 @@ probe() {
 			if gles_goes_to_mali; then
 				bad "GLES 本应走 libmali，却得到 llvmpipe —— 闭源路线没生效"
 			else
-				warn "GLES 走 Mesa/llvmpipe，而板上没有 libmali —— 这是【软件渲染基线】，把这次的得分当作对照基准"
+				warn "GLES 走 Mesa/llvmpipe —— 这是【软件渲染基线】，把这次的得分当作对照基准"
 			fi
 		fi
-		if echo "$out" | grep -qiE 'eglInitialize.*failed'; then
+		if echo "$out" | grep -qiE 'eglInitialize.*failed|Could not initialize canvas'; then
 			echo "    → 失败瞬间内核侧留了什么：sudo dmesg | tail -20"
 		fi
+		echo "    ⚠ 不要用「LD_LIBRARY_PATH=$MALI_DIR glmark2-es2」窗口模式测 libmali："
+		echo "      在 GPU_STACK=both 镜像上（Xorg 跑 panfork/glamor）libmali 的 X11 窗口呈现会间歇触发"
+		echo "      GPU_SHAREABILITY_FAULT，帧数掉到个位数~几十，还会把 dmesg 刷满。"
+		echo "      桌面 GL 直接跑不带 LD_LIBRARY_PATH 的 glmark2-es2（走 panfork）；"
+		echo "      无 X 的 GBM 直出用 kmscube（先 systemctl stop lightdm）。"
 	fi
 
 	say "版本对照与结论"
@@ -472,7 +487,7 @@ probe() {
 		echo "  X 可达性上面已自动验证：X 不可达时 0x3001 是必然，不算驱动证据。"
 		echo "  要进一步区分，就绕开 X 走 GBM："
 		echo "    sudo systemctl stop lightdm"
-		echo "    sudo env -u DISPLAY LD_LIBRARY_PATH=$MALI_DIR glmark2-es2 --off-screen"
+		echo "    sudo env -u DISPLAY LD_LIBRARY_PATH=$MALI_DIR kmscube"
 		echo "    sudo dmesg | tail -20 ; sudo systemctl start lightdm"
 		echo "  若 GBM 也失败 → sudo bash $0 --deep，用 strace 定罪："
 		echo "    没打开 /dev/mali0 = X/DRM 集成层；打开了但 ioctl 被拒 = 用户态与内核代际不兼容。"

@@ -353,9 +353,20 @@ if [[ "$BENCH" == "1" ]]; then
 			command -v xhost >/dev/null 2>&1 && xhost +si:localuser:root >/dev/null 2>&1
 		fi
 		F0="$(cat "${GPU_DEVFREQ}/cur_freq" 2>/dev/null || echo 0)"
+		# 默认（不设 LD_LIBRARY_PATH）测的是桌面 GL（GPU_STACK=both 时走 panfork），窗口模式正常。
+		# 若 LD_LIBRARY_PATH 指向 mali 目录（libmali 按需路径），必须用 --off-screen：GPU_STACK=both
+		# 镜像里 libmali 的 X11 窗口呈现会间歇触发 GPU_SHAREABILITY_FAULT，帧数掉到个位数~几十。
+		LMALI=0
+		case ":${LD_LIBRARY_PATH:-}:" in *"/mali:"*) LMALI=1 ;; esac
 		echo "  压测前 GPU 频率: ${F0} Hz，开始跑 ${BIN} ..."
 		OUT=""
-		[[ -n "$DISPLAY" ]] && OUT="$(timeout 180 "$BIN" 2>&1 | tail -30)"
+		if [[ -n "$DISPLAY" ]]; then
+			if [[ "$LMALI" == "1" ]]; then
+				OUT="$(timeout 180 "$BIN" --off-screen 2>&1 | tail -30)"
+			else
+				OUT="$(timeout 180 "$BIN" 2>&1 | tail -30)"
+			fi
+		fi
 		if [[ -z "$OUT" || "$OUT" == *"Could not initialize canvas"* || "$OUT" == *"uthorisation"* ]]; then
 			warn "X11 起不来（Unsupported authorisation protocol = root 缺 XAUTHORITY），改用离屏渲染"
 			OUT="$(timeout 180 "$BIN" --off-screen 2>&1 | tail -30)"
@@ -363,8 +374,8 @@ if [[ "$BENCH" == "1" ]]; then
 		echo "$OUT" | sed 's/^/    /'
 		echo "$OUT" | awk '/[Gg]lmark2 Score|Score:/{s=$NF} END{if(s)print "  得分: "s}'
 		if echo "$OUT" | grep -q '0x3001'; then
-			warn "eglInitialize 返回 0x3001(EGL_NOT_INITIALIZED)：通常是①离屏(无 X)与 libmali 的 x11-gbm 变体"\
-"不兼容，或②X 授权失败。请在 X 桌面会话里用窗口模式重测（glmark2-es2），不要用 --off-screen"
+			warn "eglInitialize 返回 0x3001(EGL_NOT_INITIALIZED)：多为 X 授权失败，或 libmali 的 x11-gbm 变体连不上 X。"
+			echo "  在 :0 会话里确认 XAUTHORITY 后重试；libmali 的 GLES 压测用 LD_LIBRARY_PATH=/usr/lib/aarch64-linux-gnu/mali glmark2-es2 --off-screen（需 DISPLAY）"
 		fi
 		if echo "$OUT" | grep -qE 'arm_release_ver|rk_so_ver'; then
 			echo "  说明：输出里的 arm_release_ver 表示本次实际加载的是 Rockchip libmali（闭源），不是 Mesa"
@@ -377,6 +388,9 @@ if [[ "$BENCH" == "1" ]]; then
 		else
 			ok "压测跑通，且未出现 llvmpipe"
 		fi
+		if dmesg 2>/dev/null | tail -80 | grep -q 'GPU_SHAREABILITY_FAULT'; then
+			warn "dmesg 出现 GPU_SHAREABILITY_FAULT：若本次是 LD_LIBRARY_PATH 指向 mali 的窗口模式，属已知的 libmali X11 呈现问题（改用 --off-screen，见 docs/troubleshooting.md）"
+		fi
 		F1="$(cat "${GPU_DEVFREQ}/cur_freq" 2>/dev/null || echo 0)"
 		echo "  压测期间采样 GPU 频率: ${F1} Hz"
 		if [[ "$F1" -gt "$F0" ]]; then
@@ -387,7 +401,7 @@ if [[ "$BENCH" == "1" ]]; then
 			warn "频率没变化，重跑并同时观察 $GPU_DEVFREQ/load"
 		fi
 		case "$GPU_ARCH" in
-			10.*) echo "  参考：Valhall（G610 类）跑 glmark2 约 1000~2300；几百 → 十有八九是软渲染" ;;
+			10.*) echo "  参考：Valhall（G610 类）桌面 GL（panfork）约 1000~1600，libmali 离屏约 3000+；几百 → 十有八九是软渲染" ;;
 			7.*)  echo "  参考：Bifrost（G52 类）跑 glmark2 约 300~900（约为 G610 的 1/4~1/3）；几十 → 软渲染" ;;
 			*)    echo "  参考：G610 级约 1500~2300、G52 级约 300~900；个位数/几十 → 软渲染" ;;
 		esac
