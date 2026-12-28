@@ -7,16 +7,16 @@ rk3588 板卡验证待烧录）。rk3576 在阶段 5 补齐。路线图见
 
 ## 开关与构建
 
-开关在 `config/media-stack.conf`，优先级：环境变量 > 文件 > `none`。
+开关在 `config/media-stack.conf`，优先级：环境变量 > 文件 > `all`。
 
 | `MEDIA_STACK` | 装什么 | 当前状态 |
 |---|---|---|
-| `none`（默认） | 不装 | 可用 |
+| `none` | 不装 | 可用 |
 | `rga` | `librga2` + `librga-dev` | rk3588 / rk356x 已实现 |
 | `vpu` | `librockchip-mpp1/-dev/vpu0` + `rockchip-mpp-demos` + `gstreamer1.0-rockchip1` | rk3588 / rk356x 已实现 |
 | `npu` | `rknpu2.tar`（`librknnrt` + `rknn_common_test` + 模型） | rk3588 / rk356x 已实现（共用 rk356x/npu 的 tar） |
 | `camera` | `camera-engine-rkaiq`（6.9.0）+ IQ 文件；隐含 `rga` | rk3588 / rk356x 已实现 |
-| `all` | 等价 `rga vpu npu camera` | rk3588 / rk356x 可用 |
+| `all`（默认） | 等价 `rga vpu npu camera` | rk3588 / rk356x 可用 |
 
 ```bash
 # 一次装全四个模块（rk3588 / rk356x）

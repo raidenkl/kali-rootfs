@@ -42,10 +42,10 @@ for _arg in "$@"; do
                         echo "    GPU_STACK=both     两者都装（推荐）"
                         echo "    默认值来自 config/gpu-stack.conf，环境变量优先"
                         echo ""
-                        echo "  多媒体能力栈宏（可选，默认 none；语义见 config/media-stack.conf）："
+                        echo "  多媒体能力栈宏（可选，默认 all；语义见 config/media-stack.conf）："
                         echo "    MEDIA_STACK=none          不装"
                         echo "    MEDIA_STACK=rga           装 librga2（2D 加速，内核 /dev/rga）"
-                        echo "    MEDIA_STACK=\"rga vpu\"   可以空格分隔多个（vpu/npu/camera 后续阶段加入）"
+                        echo "    MEDIA_STACK=\"rga vpu\"   可以空格分隔多个"
                         echo "    MEDIA_STACK=all           等价 rga vpu npu camera"
                         echo "    包路径 packages/media/<SOC>/<module>/；默认值来自 config/media-stack.conf"
                         exit 0
@@ -141,10 +141,10 @@ echo "$(mode_of) GPU 驱动栈: GPU_STACK=${GPU_STACK}  SOC=${SOC}  GPU_FAMILY=$
 
 # ── 多媒体能力栈开关（宏）────────────────────────────────────────────────
 #   none | rga | vpu | npu | camera | all，可空格分隔多个；语义见 config/media-stack.conf
-#   优先级：环境变量 > config/media-stack.conf > none
+#   优先级：环境变量 > config/media-stack.conf > all
 #   解析成规范化的列表 MEDIA_MODULES（固定顺序：rga vpu npu camera，camera 隐含 rga）
 [ -f ../config/media-stack.conf ] && . ../config/media-stack.conf
-MEDIA_STACK="${MEDIA_STACK:-none}"
+MEDIA_STACK="${MEDIA_STACK:-all}"
 MEDIA_MODULES=""
 for _m in ${MEDIA_STACK}; do
         case "${_m}" in

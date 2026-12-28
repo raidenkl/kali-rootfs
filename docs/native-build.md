@@ -93,7 +93,7 @@ build/rootfs.img     ext4 根分区镜像（可直接 dd）
 | 1 | `debootstrap` 生成 kali-rolling arm64 基础系统 |
 | 2 | chroot 内 `apt` 安装软件包（含 XFCE 桌面） |
 | 2.5 | **可选** GPU 用户态驱动栈（`GPU_STACK`） |
-| 2.6 | **可选** 多媒体能力栈（`MEDIA_STACK`，目前只实现 `rga`；见 [media.md](media.md)） |
+| 2.6 | 多媒体能力栈（`MEDIA_STACK`，默认 `all`；见 [media.md](media.md)） |
 | 3 | 创建 2 GB swapfile |
 | 4 | 安装 `packages/arm64/*.deb` |
 | — | 逐文件拷贝 `overlay/`（配置、服务、脚本） |

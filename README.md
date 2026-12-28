@@ -171,11 +171,11 @@ sudo bash scripts/libmali-verify.sh --nodisp    # 闭源计算通路验收（不
 
 ## 5. 可选：多媒体能力（RGA / VPU / NPU / 摄像头）
 
-`MEDIA_STACK` 控制镜像里预装哪些 Rockchip 多媒体用户态组件，默认 `none`：
+`MEDIA_STACK` 控制镜像里预装哪些 Rockchip 多媒体用户态组件，默认 `all`：
 
 ```bash
-# rk356x 一次装全四个模块
-SOC=rk356x MEDIA_STACK=all bash build/docker/build.sh
+# 一次装全四个模块（rk3588 / rk356x）
+SOC=rk3588 MEDIA_STACK=all bash build/docker/build.sh
 
 # 只装 RGA（2D 加速）
 SOC=rk3588 MEDIA_STACK=rga bash build/docker/build.sh
@@ -184,10 +184,10 @@ SOC=rk3588 MEDIA_STACK=rga bash build/docker/build.sh
 | MEDIA_STACK | 装什么 | 状态 |
 |---|---|---|
 | `rga` | librga2 + librga-dev（`/dev/rga`） | rk3588 / rk356x |
-| `vpu` | MPP 1.5.0 + mpp-demos + gstreamer1.0-rockchip1 | rk356x |
-| `npu` | rknpu2（librknnrt 2.3.0 + rknn_common_test + 模型） | rk356x |
-| `camera` | camera-engine-rkaiq 6.9.0 + 36 个 IQ 文件（隐含 `rga`） | rk356x |
-| `all` | 上面四个 | rk356x 可用（rk3588 只有 rga） |
+| `vpu` | MPP 1.5.0 + mpp-demos + gstreamer1.0-rockchip1 | rk3588 / rk356x |
+| `npu` | rknpu2（librknnrt 2.3.0 + rknn_common_test + 模型） | rk3588 / rk356x |
+| `camera` | camera-engine-rkaiq 6.9.0 + IQ 文件（隐含 `rga`） | rk3588 / rk356x |
+| `all` | 上面四个 | rk3588 / rk356x 可用 |
 
 `camera` 隐含 `rga`。包按 SoC 放在 `packages/media/<SOC>/<module>/`，构建在「阶段 2.6」处理并自证，
 缺包会直接报错中止。板上自检：
