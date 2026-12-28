@@ -13,7 +13,7 @@
 # 分层（与 check-gpu.sh 一致的思路：任何一层断了，后面都不用看）：
 #   L1 内核/设备节点 -> L2 用户态库 -> L3 实测（耗时/正确性）
 #
-# 当前覆盖（计划书阶段 1~4，rk356x）：rga / vpu / npu / camera
+# 当前覆盖（计划书阶段 1~5，rk3588 / rk3576 / rk356x）：rga / vpu / npu / camera
 #   rga L3 需要与脚本同目录的 media-tests/rga_check.c（编译后放到 /tmp 执行）
 #   vpu/npu/camera L3 直接调用镜像里的测试工具（mpi_enc_test/mpi_dec_test/mppvideodec、
 #   rknn_common_test、v4l2-ctl）
@@ -538,6 +538,9 @@ check_camera() {
 		ok "摄像头 GUI /usr/bin/guvcview（$(dpkg-query -W -f='${Version}' guvcview 2>/dev/null || true)）"
 	else
 		warn "未装 guvcview（摄像头 GUI 不可用；apt install guvcview）"
+	fi
+	if [[ -x /usr/bin/dumpcam ]]; then
+		ok "工具 /usr/bin/dumpcam（rk3576 rkaiq 附带）"
 	fi
 
 	if [[ "$RUN_TEST" != "1" ]]; then

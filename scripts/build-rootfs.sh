@@ -642,7 +642,7 @@ fi
 # camera 模块另从 Kali 源装 v4l-utils（v4l2-ctl/media-ctl）；vpu 模块装 gstreamer1.0-tools
 # （Kali 基础镜像未预装 gst-launch/gst-inspect，缺它 gst-rockchip 插件无法验证）。
 # 与 GPU 阶段（2.5）同一套做法：独立阶段指纹 + 构建期自证（致命项 exit 1）。
-# 当前已入库：rk3588 与 rk356x 的 rga / vpu / npu / camera（npu 复用 rk356x/npu 的 rknpu2.tar）；rk3576 待阶段 5。
+# 当前已入库：rk3588、rk3576、rk356x 的 rga / vpu / npu / camera（npu 复用 rk356x/npu 的 rknpu2.tar）；rk3576 待板上验收。
 # 注意：指纹只含"模块列表 + 包清单（大小/路径）"，不含下面脚本正文 ——
 #       改了本段命令后要 rm -f build/.build-state/stages/media.{done,fp} 才会重跑。
 # 模块包目录：优先 packages/media/<SOC>/<module>/；npu 例外 —— rknpu2.tar 一个包里就带

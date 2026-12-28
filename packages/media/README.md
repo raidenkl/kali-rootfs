@@ -10,14 +10,19 @@
 ```
 packages/media/
 ├── rk3588/
-│   ├── rga/          librga2 + librga-dev
-│   ├── vpu/          mpp 1.5.0 四个 deb + gstreamer1.0-rockchip1（与 rk356x 同一份）
+│   ├── rga/          librga2 + librga-dev（三颗 SoC 同一份 arm64 包）
+│   ├── vpu/          mpp 1.5.0 四个 deb + gstreamer1.0-rockchip1（三颗 SoC 同一份）
 │   ├── npu/          只有 README —— rknpu2.tar 复用 rk356x/npu（不重复入库，省 32MB）
 │   └── camera/       camera_engine_rkaiq_rk3588（6.9.0，14 个 IQ）
+├── rk3576/
+│   ├── rga/          与 rk3588 同一份 arm64 包
+│   ├── vpu/          与 rk3588 同一份 mpp/gst 包
+│   ├── npu/          只有 README —— 同样复用 rk356x/npu 的 rknpu2.tar（模型取 RK3576/）
+│   └── camera/       camera_engine_rkaiq_rk3576（6.9.0，12 个 IQ，多一个 dumpcam）
 └── rk356x/
     ├── rga/          与 rk3588 同一份 arm64 包
     ├── vpu/          与 rk3588 同一份 mpp/gst 包
-    ├── npu/          rknpu2.tar（32MB，四颗 SoC 模型共用；rk3588 也用它）
+    ├── npu/          rknpu2.tar（32MB，四颗 SoC 模型共用；rk3588 / rk3576 也用它）
     └── camera/       camera_engine_rkaiq_rk3568（6.9.0，36 个 IQ）
 ```
 
@@ -31,7 +36,10 @@ packages/media/
 | rk356x | `vpu` | 同 rk3588 | 已入库，板上已验证 |
 | rk356x | `npu` | `rknpu2.tar`（32MB） | 已入库，板上已验证 |
 | rk356x | `camera` | `camera_engine_rkaiq_rk3568_arm64.deb` 6.9.0 | 已入库，板上已验证 |
-| rk3576 | 全部 | — | 待阶段 5 |
+| rk3576 | `rga` | 同 rk3588 | 已入库（待板上验收） |
+| rk3576 | `vpu` | 同 rk3588 | 已入库（待板上验收） |
+| rk3576 | `npu` | 复用 `rk356x/npu/rknpu2.tar`（模型取 `RK3576/`） | 已入库（待板上验收） |
+| rk3576 | `camera` | `camera_engine_rkaiq_rk3576_arm64.deb` 6.9.0（12 个 IQ + `dumpcam`） | 已入库（待板上验收） |
 
 新增模块/SoC 时的约定（与 `packages/gpu/` 一致）：
 
