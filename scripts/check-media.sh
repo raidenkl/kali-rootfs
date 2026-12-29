@@ -59,9 +59,11 @@ pkg_installed() {
 #   Get hdr mode/capture_mode failed                   sensor 驱动读可选模式
 #   IRQ ... not found                                  rknpu 的可选 irq（推理实测正常）
 #   write reg array error                              imx415 首次 s_stream 写表偶发一次，驱动重试自愈
+#   failed to init opp info / init_opp_table / add venc devfreq   rk3576 rkvenc2 无 devfreq（编码实测正常）
+#   get remote sensor_sd failed                        rk3576 开机时未接 sensor 的 csi stream 提示（实测抓帧正常）
 dmesg_errs() {
 	dmesg 2>/dev/null | grep -iE "$1" | grep -iE 'error|fail|timeout|abort' \
-		| grep -vE 'Looking up [a-z0-9-]*-supply property in node .* failed|Failed to get leakage|Failed to get power-gpios|Get (hdr mode|capture_mode) failed|IRQ .* not found|write reg array error'
+		| grep -vE 'Looking up [a-z0-9-]*-supply property in node .* failed|Failed to get leakage|Failed to get power-gpios|Get (hdr mode|capture_mode) failed|IRQ .* not found|write reg array error|failed to init opp info|failed to init_opp_table|failed to add venc devfreq|get remote sensor_sd failed'
 }
 
 # 内核配置里是否有某项 =y（读不到 /boot/config-* 时返回 2）

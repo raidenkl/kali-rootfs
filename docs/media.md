@@ -2,7 +2,7 @@
 
 状态（2026-12-28）：**计划书阶段 1–5 已在 rk3588、rk356x、rk3576 上落地**——RGA、VPU、NPU、摄像头 3A
 四个模块都有用户态包、构建期自证和板卡分层自检（rk356x 已在 LubanCat-1 上实测通过；
-rk3576 已入库、待 LubanCat-3 上板验收）。路线图见
+rk3576 已在 LubanCat-3（cam1，imx415）上实测通过，见 [rk3576 与 rk3588 差异记录](media-rk3576.md)）。路线图见
 [multimedia-adaptation-plan.md](multimedia-adaptation-plan.md)；rk3576 的差异项见
 [rk3576 与 rk3588 差异记录](media-rk3576.md)。
 
@@ -17,7 +17,7 @@ rk3576 已入库、待 LubanCat-3 上板验收）。路线图见
 | `vpu` | `librockchip-mpp1/-dev/vpu0` + `rockchip-mpp-demos` + `gstreamer1.0-rockchip1` | rk3588 / rk3576 / rk356x 已实现 |
 | `npu` | `rknpu2.tar`（`librknnrt` + `rknn_common_test` + 模型） | rk3588 / rk3576 / rk356x 已实现（共用 rk356x/npu 的 tar，模型按 SoC 取 `RK3588/`、`RK3576/`、`RK3566_RK3568/`） |
 | `camera` | `camera-engine-rkaiq`（6.9.0）+ IQ 文件；隐含 `rga` | rk3588 / rk3576 / rk356x 已实现（rk3576 的 rkaiq 另带 `dumpcam`） |
-| `all`（默认） | 等价 `rga vpu npu camera` | rk3588 / rk3576 / rk356x 可用（rk3576 待板上验收） |
+| `all`（默认） | 等价 `rga vpu npu camera` | rk3588 / rk3576 / rk356x 可用 |
 
 ```bash
 # 一次装全四个模块（rk3588 / rk3576 / rk356x）
@@ -100,9 +100,9 @@ sudo reboot
 
 ```bash
 ls -l /boot/uEnv/uEnv.txt                     # 首启后应指向 uEnvLubanCat3.txt
-# 取消注释 cam0 的 imx415 overlay（uEnvLubanCat3.txt 第 57 行附近）
-sudo sed -i 's|^#dtoverlay=/dtb/overlay/rk3576-lubancat-3-cam0-imx415-3840x2160-30fps-overlay.dtbo|dtoverlay=/dtb/overlay/rk3576-lubancat-3-cam0-imx415-3840x2160-30fps-overlay.dtbo|' /boot/uEnv/uEnv.txt
-grep -n 'cam0-imx415' /boot/uEnv/uEnv.txt      # 应看到一行没有 # 开头
+# cam0（uEnvLubanCat3.txt 第 57 行附近）；本次验证板用的是 cam1（第 65 行附近，4K@15fps）
+sudo sed -i 's|^#dtoverlay=/dtb/overlay/rk3576-lubancat-3-cam1-imx415-3840x2160-15fps-overlay.dtbo|dtoverlay=/dtb/overlay/rk3576-lubancat-3-cam1-imx415-3840x2160-15fps-overlay.dtbo|' /boot/uEnv/uEnv.txt
+grep -n 'cam[01]-imx415' /boot/uEnv/uEnv.txt   # 应看到对应那一行没有 # 开头
 sudo reboot
 ```
 
@@ -130,7 +130,9 @@ sudo reboot
 
 ```bash
 dmesg | grep -iE 'imx415|rkisp|rkcif'
-ls /dev/media* /dev/video0
+ls /dev/media*
+# mainpath 节点按 sysfs 名字找（不同 SoC/口编号不同）：rk356x 是 /dev/video0，rk3576 cam1 实测是 /dev/video11
+for v in /sys/class/video4linux/video*; do [ "$(cat $v/name)" = rkisp_mainpath ] && echo /dev/$(basename $v); done
 ```
 
 ## 预期输出
@@ -166,7 +168,7 @@ ls /dev/media* /dev/video0
 
 ## 已知限制与注意
 
-- **包覆盖范围**：rk3588、rk3576、rk356x 的 `rga` / `vpu` / `npu` / `camera` 都已入库（rk3576 待板上验收）。
+- **包覆盖范围**：rk3588、rk3576、rk356x 的 `rga` / `vpu` / `npu` / `camera` 都已入库（rk3576 已在 LubanCat-3 上验证，见 [media-rk3576.md](media-rk3576.md)）。
   其中 NPU 的 `rknpu2.tar`（32MB，一个包带四颗 SoC 的模型）只在 `packages/media/rk356x/npu/` 放一份，
   rk3588 / rk3576 不重复入库，阶段 2.6 的 `media_src()` 在 `<SOC>/npu` 缺包时回退到 `rk356x/npu`。
 - **imx415 的 IQ 文件**：rk3588 与 rk3576 同为 `imx415_CMK-OT2022-PX1_IR0147-50IRC-8M-F20.json`

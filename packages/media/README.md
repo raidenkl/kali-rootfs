@@ -36,10 +36,10 @@ packages/media/
 | rk356x | `vpu` | 同 rk3588 | 已入库，板上已验证 |
 | rk356x | `npu` | `rknpu2.tar`（32MB） | 已入库，板上已验证 |
 | rk356x | `camera` | `camera_engine_rkaiq_rk3568_arm64.deb` 6.9.0 | 已入库，板上已验证 |
-| rk3576 | `rga` | 同 rk3588 | 已入库（待板上验收） |
-| rk3576 | `vpu` | 同 rk3588 | 已入库（待板上验收） |
-| rk3576 | `npu` | 复用 `rk356x/npu/rknpu2.tar`（模型取 `RK3576/`） | 已入库（待板上验收） |
-| rk3576 | `camera` | `camera_engine_rkaiq_rk3576_arm64.deb` 6.9.0（12 个 IQ + `dumpcam`） | 已入库（待板上验收） |
+| rk3576 | `rga` | 同 rk3588 | 已入库，板上已验证 |
+| rk3576 | `vpu` | 同 rk3588 | 已入库，板上已验证 |
+| rk3576 | `npu` | 复用 `rk356x/npu/rknpu2.tar`（模型取 `RK3576/`） | 已入库，板上已验证 |
+| rk3576 | `camera` | `camera_engine_rkaiq_rk3576_arm64.deb` 6.9.0（12 个 IQ + `dumpcam`） | 已入库，板上已验证 |
 
 新增模块/SoC 时的约定（与 `packages/gpu/` 一致）：
 
