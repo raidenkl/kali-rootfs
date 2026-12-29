@@ -17,9 +17,9 @@ build/mk-updateimg.sh    →  build/update.img   整包（loader + uboot + boot 
 | 内核 deb | `overlay/usr/local/linux-image.deb` | 仓库里没有（`.gitignore` 忽略了），得自己放目标板内核的 `linux-image-*.deb`。换内核或换 SoC 时都要跟着换，否则镜像里 `/lib/modules` 是空的，`modprobe` 一个都加载不了 |
 | Bootloader 三件套 | `build/firmware/` | `MiniLoaderAll.bin`、`uboot.img`、`boot.img`。仓库不带，体积大且跟板卡绑定，从 SDK 编译后拷进来 |
 
-这两样东西从哪来，以及「boot.img 必须和内核 deb 同一次编译」这条规矩，[build/firmware/README.md](build/firmware/README.md) 讲得比较细。
+这两样东西如何获取，可以查看[build/firmware/README.md](build/firmware/README.md) 。
 
-板卡型号不用你操心。首启脚本里有一张识别表（`boot_init.sh` 的 `board_info()`），LubanCat 全系都在里面，从 rk3128 一路到 rk3588s。表里没有的 SoC 也不会卡住，会沿用 `boot.img` 自带的那份 dtb/uEnv 照常开机，只多打一行 WARN。要加型号，见 [docs/native-build.md §5](docs/native-build.md#5-换内核--换-soc--换源)。
+要加板卡的型号，阅读 [docs/native-build.md §5](docs/native-build.md#5-换内核--换-soc--换源)。
 
 主机方面：Linux 就行（x86_64 或 arm64 都可以，WSL2 也能用，Windows 的 Git Bash 不行），磁盘留 20 GB 以上，宿主内核 5.10 起步、建议 5.14 以上。
 
@@ -29,7 +29,7 @@ build/mk-updateimg.sh    →  build/update.img   整包（loader + uboot + boot 
 
 两种方式任选，产物完全一样。首次全量构建大约40到90分钟，看网络和宿主架构；之后打包 `rootfs.img` 再花5到15分钟。
 
-### 方式一：Docker（推荐，环境零配置）
+### 方式一：Docker（推荐，不用配置环境）
 
 ```bash
 # x86_64 宿主机先注册一次 binfmt（arm64 宿主跳过这步）
@@ -44,16 +44,16 @@ bash build/docker/build.sh
 常用参数：
 
 ```bash
-SOC=rk3576 bash build/docker/build.sh       # 换 SoC（默认 rk3588；rk3566/68 写 rk356x）
+SOC=rk3588 bash build/docker/build.sh       # 换 SoC（默认 rk3588；rk3566/68 写 rk356x，可选rk3576）
 FORCE_REBUILD=1 bash build/docker/build.sh  # 忽略已有 rootfs.img，强制全量重建
 GPU_STACK=both bash build/docker/build.sh   # 预装 GPU 用户态驱动（见第 4 节）
 ```
 
 构建期只按 SoC 分类（`rk3588` / `rk3576` / `rk356x`），不需要告诉它具体是哪块板子——5 还是 5IOB、3 还是 3IO，都是首启时按 ADC 读出来的。随 SoC 要一起换的只有三样：`build/firmware` 三件套、`overlay/usr/local/linux-image.deb`，以及打包时的 `chip` 参数。
 
-Docker 那条路的前置条件、为什么必须 `--privileged`、手动 `docker build/run`、耗时估算，都在 [build/docker/README.md](build/docker/README.md)。
+Docker 相关的问题可以看 [build/docker/README.md](build/docker/README.md)。
 
-### 方式二：裸机（Debian 系发行版，Kali 已验证）
+### 方式二：裸机（使用Kali Linux系统编译）
 
 ```bash
 # 1) 依赖（x86_64 宿主要交叉构建 arm64，需要 qemu-user）
@@ -87,9 +87,8 @@ sudo SOC=rk3576 GPU_STACK=libmali bash scripts/build-rootfs.sh   # 换 SoC、预
 sudo bash scripts/build-rootfs.sh --incremental                  # 等价写法，另有 --force / --apt-refresh
 ```
 
-增量模式只重跑廉价的定制阶段（overlay 拷贝、服务使能、配置覆写），所以改完 `overlay/` 里的东西，几十秒就能拿到新的 rootfs 目录树。阶段完成情况记在 `build/.build-state/`，删掉它等于回到全量。
+增量模式只重跑定制阶段（overlay 拷贝、服务使能、配置覆写），所以改完 `overlay/` 里的东西，几十秒就能拿到新的 rootfs 目录树。阶段完成情况记在 `build/.build-state/`，删掉它会回到全量编译。
 
-`SOC` 决定取哪份 libmali 包、以及打包时的 chip 参数；`GPU_STACK` 见第 4 节。内核 modules 的版本目录（`KMOD_VER`）默认从 deb 的 `lib/modules/` 自动探测，探测不到才回退到 `6.1.99-<SOC>`，一般不用手动指定。
 
 ---
 
@@ -155,9 +154,7 @@ SOC=rk356x GPU_STACK=libmali bash build/docker/build.sh
 | `libmali` | GLES / EGL / OpenCL / 无 X 的 GBM 直出；桌面仍软渲染 |
 | `both` | 桌面走 panfork，计算按需走 libmali（仅 rk3588） |
 
-有个限制得先讲清楚：rk3576、rk3566、rk3568 这三颗（都是 Mali-G52 / Bifrost）**只能用 `none` 或 `libmali`**。panfork 依赖的 Mesa kbase 后端在这颗 GPU 上会直接崩——`KBASE_IOCTL_MEM_JIT_INIT` 返回 ENOMEM，驱动跟着 double free，Xorg 抛 `Caught signal 6` 退出，lightdm 就起不来了。`both` 里含 panfork，同样不能用。具体现象和排查过程在 [docs/troubleshooting.md](docs/troubleshooting.md)。
-
-rk3566/rk3568 统一写 `SOC=rk356x`，GPU 用户态跟 rk3576 是同一份 bifrost 包，不需要单独移植；要换的只有内核 deb 和 `build/firmware/` 三件套。
+rk3576和rk356x没有适配panfork。具体原因和排查过程在 [docs/troubleshooting.md](docs/troubleshooting.md)。
 
 选型理由、验证方法、踩过的坑整理在 [packages/gpu/README.md](packages/gpu/README.md)。装完可以在板上跑这几条自检：
 
@@ -196,10 +193,6 @@ SOC=rk3588 MEDIA_STACK=rga bash build/docker/build.sh
 sudo bash scripts/check-media.sh                    # 全部模块
 sudo bash scripts/check-media.sh --module vpu       # rga / vpu / npu / camera 任选
 ```
-
-摄像头（imx415）首次使用前要在板上手工打开设备树 overlay（镜像不改 uEnv），步骤见
-[docs/media.md](docs/media.md)。细节与验收标准也在那里，完整路线图见
-[docs/multimedia-adaptation-plan.md](docs/multimedia-adaptation-plan.md)。
 
 ---
 
