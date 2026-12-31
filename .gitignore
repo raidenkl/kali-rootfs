@@ -16,7 +16,12 @@ build/update-img/
 images/
 
 # 内核 deb 由使用者自行放入（体积大、与 SoC/内核版本绑定，不入库）
-overlay/usr/local/linux-image.deb
+overlay/usr/local/linux-image*.deb
+
+# 一键构建脚本的日志 / 报告 / 校验和
+build/logs/
+build/build-report.txt
+build/*.md5
 
 # 编辑器与临时文件
 .vscode/

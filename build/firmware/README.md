@@ -67,6 +67,26 @@ cp <linux-image-*.deb> overlay/usr/local/linux-image.deb
 dpkg-deb -c overlay/usr/local/linux-image.deb | grep 'lib/modules/.*/modules.dep'
 ```
 
+## 按 SoC 归档与自动切换（`build/build-all.sh`）
+
+`build/firmware/` 下的三件套与 `overlay/usr/local/linux-image.deb` 是构建时固定读取的生效路径。
+使用一键脚本 `build/build-all.sh` 时，可以按 SoC 分别归档，脚本会自动切换：
+
+```
+build/firmware/<SOC>/MiniLoaderAll.bin       overlay/usr/local/linux-image-<SOC>.deb
+build/firmware/<SOC>/uboot.img               （<SOC> = rk3588 | rk3576 | rk356x）
+build/firmware/<SOC>/boot.img
+```
+
+- 不指定 `SOC` 时，脚本读取当前生效的 `linux-image.deb` 与 `boot.img` 识别 SoC，并用
+  `MiniLoaderAll.bin` 偏移 21 字节的芯片标识交叉校验；识别出的物料会自动归档到对应 SoC 目录。
+- 指定 `SOC=rk3588` / `SOC=rk3576` / `SOC=rk356x` 时，脚本先把当前生效物料归档到它自己的
+  SoC 目录，再从目标 SoC 的归档目录复制到固定生效路径并重新校验。
+- 兼容旧目录名 `build/firmware/3588`、`build/firmware/356x`（含 `boot-356x.img`、
+  `MiniLoaderAll-3566.bin`、`uboot-356x.img` 等旧文件名）以及 `linux-image-3588.deb`、
+  `linux-image-356x.deb` 这类短名归档；找到完整三件套即可直接用于切换。
+- 切换只做文件复制（`cp -p`），不删除归档目录里的原文件。
+
 ## ⚠ boot.img 与内核 modules 必须同一次编译
 
 `boot.img` 是 /boot 分区镜像（ext2）：内含内核 `Image-<ver>`、`dtb/`、`uEnv/`、boot.scr，

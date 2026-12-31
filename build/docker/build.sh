@@ -4,27 +4,26 @@
 # =============================================================================
 #  做两件事：
 #    1) 构建薄容器镜像（只装依赖，不含构建逻辑）
-#    2) 以挂载方式运行容器，由容器内的 entrypoint.sh 调用仓库原脚本
+#    2) 以挂载方式运行容器，容器内入口交给仓库的 build/build-all.sh
+#       （一次完成 rootfs -> rootfs.img -> update.img）
 #
 #  用法：
-#      bash build/docker/build.sh                    # 完整流程
+#      bash build/docker/build.sh                    # 自动识别 SoC，交互选择 GPU/MEDIA
 #      REBUILD=0 bash build/docker/build.sh          # 不重建镜像，直接跑
-#      FORCE_REBUILD=1 bash build/docker/build.sh    # 忽略 rootfs.img 强制全量重建
-#      GPU_STACK=both bash build/docker/build.sh     # 预装 GPU 驱动栈（见下）
-#      SOC=rk3576 GPU_STACK=libmali bash build/docker/build.sh  # 换 SoC（默认 rk3588）
+#      FORCE_REBUILD=1 bash build/docker/build.sh    # 忽略阶段状态强制全量重建
+#      GPU_STACK=libmali MEDIA_STACK=all bash build/docker/build.sh
+#      SOC=rk3588 GPU_STACK=both bash build/docker/build.sh  # 指定 SoC 并从归档切换物料
+#      VERIFY_MD5=1 bash build/docker/build.sh       # 额外做 update.img 尾部 MD5 校验
 #      SKIP_KERNEL_CHECK=1 bash build/docker/build.sh  # 跳过宿主内核预检（不推荐）
+#      INTERACTIVE=0 GPU_STACK=libmali MEDIA_STACK=all bash build/docker/build.sh
+#      bash build/docker/build.sh --dry-run           # 追加参数透传给 build/build-all.sh
 #
-#  SOC（默认 rk3588，也可写进 config/gpu-stack.conf）：
-#      rk3588    Mali-G610（Valhall/CSF）→ libmali-valhall-g610-*，需要 CSF 固件
-#      rk3576    Mali-G52（Bifrost/JM）  → libmali-bifrost-g52-*，无 CSF 固件
-#      rk356x    rk3566/rk3568 的 Mali-G52 2EE，与 rk3576 同族 → 复用 libmali-bifrost-g52-*
-#
-#  GPU_STACK（默认 none，也可写进 config/gpu-stack.conf 免得每次带）：
-#      none      不装，Kali 官方 Mesa（GL 走 llvmpipe 软渲染）
-#      panfork   装 panfork mesa → X11 桌面 GL / glamor 硬件加速
-#      libmali   装 Rockchip 闭源 libmali → GLES/EGL/Vulkan/OpenCL/无 X 的 GBM
-#      both      两者都装（推荐）：桌面走 panfork，计算/无 X 场景按需走 libmali
-#      切开关后建议 INCREMENTAL=1 增量跑，只会重跑 GPU 阶段。
+#  SOC（可选）：不指定时由 build-all.sh 从 linux-image.deb / boot.img 自动识别；
+#      指定 rk3588 / rk3576 / rk356x 时自动从 build/firmware/<SOC>/ 与
+#      overlay/usr/local/linux-image-<SOC>.deb 切换物料。
+#  GPU_STACK / MEDIA_STACK（可选）：未指定且为交互终端时由容器内脚本弹出菜单；
+#      非交互终端必须显式指定。语义见 config/gpu-stack.conf、config/media-stack.conf。
+#  VERIFY_MD5：默认 0，跳过 update.img 尾部 MD5 校验与 md5 文件生成（省约 2 分钟）。
 #
 #  收紧权限（不用 --privileged，适合共享机器）：
 #      EXTRA_RUN_ARGS='--cap-add SYS_ADMIN --cap-add SYS_CHROOT --cap-add MKNOD \
@@ -54,12 +53,15 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
 cd "${REPO_ROOT}"
 
-# GPU 驱动栈宏：none | panfork | libmali | both（详见 config/gpu-stack.conf）
-# 优先级：环境变量 > config/gpu-stack.conf > none
-# （conf 里写的是 "${GPU_STACK:-none}"，所以环境变量天然覆盖它）
-[ -f config/gpu-stack.conf ] && . config/gpu-stack.conf
-GPU_STACK="${GPU_STACK:-none}"
-SOC="${SOC:-rk3588}"
+# 以下变量全部原样透传给容器内的 build/build-all.sh；未设置则留空，
+# 由脚本自行识别 SoC / 读 config 默认值 / 交互菜单选择。
+GPU_STACK="${GPU_STACK:-}"
+MEDIA_STACK="${MEDIA_STACK:-}"
+SOC="${SOC:-}"
+INCREMENTAL="${INCREMENTAL:-}"
+APT_REFRESH="${APT_REFRESH:-}"
+VERIFY_MD5="${VERIFY_MD5:-0}"
+KEEP_TEMP="${KEEP_TEMP:-}"
 
 # ------------------------------- 前置校验 -----------------------------------
 command -v docker >/dev/null 2>&1 || { echo "ERROR: 未找到 docker" >&2; exit 1; }
@@ -167,8 +169,10 @@ echo "==============================================================="
 echo " Kali rootfs 薄容器构建"
 echo "   镜像     : ${IMAGE}"
 echo "   平台     : ${PLATFORM}（宿主 $(uname -m)，可覆盖 PLATFORM）"
-echo "   SoC      : ${SOC}（rk3588|rk3576|rk356x，可覆盖 SOC）"
-echo "   GPU 栈   : ${GPU_STACK}（none|panfork|libmali|both，可覆盖 GPU_STACK）"
+echo "   SoC      : ${SOC:-自动识别（可用 SOC=rk3588|rk3576|rk356x 指定/切换）}"
+echo "   GPU 栈   : ${GPU_STACK:-交互选择/配置默认（none|panfork|libmali|both）}"
+echo "   MEDIA 栈 : ${MEDIA_STACK:-交互选择/配置默认（none|all|rga|vpu|npu|camera）}"
+echo "   MD5 校验 : ${VERIFY_MD5}（0=跳过，1=校验尾部 MD5 并生成 *.md5）"
 echo "   重建镜像 : ${REBUILD}"
 echo "   强制重建 : ${FORCE_REBUILD}"
 echo "   仓库     : ${REPO_ROOT}"
@@ -211,8 +215,13 @@ docker run --rm \
     -e FORCE_REBUILD="${FORCE_REBUILD}" \
     -e SKIP_KERNEL_CHECK="${SKIP_KERNEL_CHECK}" \
     -e GPU_STACK="${GPU_STACK}" \
+    -e MEDIA_STACK="${MEDIA_STACK}" \
     -e SOC="${SOC}" \
-    "${IMAGE}"
+    -e INCREMENTAL="${INCREMENTAL}" \
+    -e APT_REFRESH="${APT_REFRESH}" \
+    -e VERIFY_MD5="${VERIFY_MD5}" \
+    -e KEEP_TEMP="${KEEP_TEMP}" \
+    "${IMAGE}" "$@"
 
 # ------------------------------- 3. 汇报产物 ---------------------------------
 echo ""
@@ -221,6 +230,11 @@ echo " Done"
 echo "==============================================================="
 if [ -f "${REPO_ROOT}/build/rootfs.img" ]; then
     ls -lh "${REPO_ROOT}/build/rootfs.img"
+    if [ -f "${REPO_ROOT}/build/update.img" ]; then
+        ls -lh "${REPO_ROOT}/build/update.img"
+        echo ""
+        echo "整包烧录：RKDevTool -> 升级固件 -> 选择 build/update.img"
+    fi
     echo ""
     echo "烧写到根分区："
     echo "  sudo dd if=build/rootfs.img of=/dev/mmcblk0pX bs=1M status=progress conv=fsync"
@@ -229,5 +243,4 @@ else
     exit 1
 fi
 echo ""
-echo "提示：下次想跳过 rootfs 构建直接重打包 img："
-echo "      FORCE_REBUILD=0 REBUILD=0 bash build/docker/build.sh"
+echo "提示：下次跳过镜像构建直接跑：REBUILD=0 bash build/docker/build.sh"

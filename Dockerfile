@@ -149,7 +149,13 @@ RUN set -eux; \
 #    因为是软链到**静态**二进制，语义上完全成立 —— 第 54 行 cp 进 chroot
 #    也依然可用，脚本零改动。
 #
-#    架构差异：arm64 容器不需要 qemu（原生执行），跳过可省 60MB+。
+#    架构差异：
+#      x86_64 容器：需要 qemu-aarch64（交叉构建 arm64 rootfs）。
+#      arm64 容器：rootfs 原生执行；但打包工具 afptool/rkImageMaker 是 x86_64
+#                  静态二进制，仍需安装 qemu-user 并用 qemu-x86_64-static 模拟
+#                  （板级内核常关闭 CONFIG_BINFMT_MISC，所以走显式前缀而非 binfmt）。
+#    注意：arm64 容器绝不能创建 /usr/bin/qemu-aarch64-static 软链，否则
+#          build-rootfs.sh 会误判成 x86_64 交叉流程。
 # -----------------------------------------------------------------------------
 RUN set -eux; \
     apt-get install -y --no-install-recommends \
@@ -163,7 +169,7 @@ RUN set -eux; \
         parted fdisk dosfstools mtools \
         udev uuid-runtime git git-lfs \
         python3 python3-minimal python-is-python3 \
-        wget curl ca-certificates file procps; \
+        wget curl ca-certificates file procps bsdextrautils; \
     echo ">>> 生效的 apt 源:"; \
     cat /etc/apt/sources.list.d/kali.sources; \
     if [ "$(uname -m)" = "x86_64" ] || [ "$(uname -m)" = "amd64" ]; then \
@@ -175,8 +181,18 @@ RUN set -eux; \
         fi; \
         ls -l /usr/bin/qemu-aarch64 /usr/bin/qemu-aarch64-static || true; \
         test -x /usr/bin/qemu-aarch64-static; \
+    elif [ "$(uname -m)" = "aarch64" ] || [ "$(uname -m)" = "arm64" ]; then \
+        echo ">>> arm64 宿主：安装 qemu-user（用于模拟 x86_64 的 afptool/rkImageMaker）"; \
+        apt-get install -y --no-install-recommends qemu-user; \
+        if [ ! -e /usr/bin/qemu-x86_64-static ] && [ -x /usr/bin/qemu-x86_64 ]; then \
+            echo ">>> 补建 /usr/bin/qemu-x86_64-static -> qemu-x86_64"; \
+            ln -sf /usr/bin/qemu-x86_64 /usr/bin/qemu-x86_64-static; \
+        fi; \
+        ls -l /usr/bin/qemu-x86_64 /usr/bin/qemu-x86_64-static || true; \
+        test -x /usr/bin/qemu-x86_64-static; \
+        test ! -e /usr/bin/qemu-aarch64-static; \
     else \
-        echo ">>> $(uname -m) 宿主：原生执行，跳过 qemu（省 60MB+）"; \
+        echo ">>> 不支持的架构: $(uname -m)"; exit 1; \
     fi; \
     apt-get clean; \
     rm -rf /var/lib/apt/lists/* /var/cache/apt/archives/*.deb
@@ -184,12 +200,9 @@ RUN set -eux; \
 # -----------------------------------------------------------------------------
 #  入口脚本
 # -----------------------------------------------------------------------------
-#  唯一职责是「环境自检 + 调用原脚本 + 容器适配清理」：
-#    1) 检查 root 权限、仓库挂载、qemu binfmt 是否就绪
-#    2) 调用 scripts/build-rootfs.sh
-#    3) 清理 rootfs 下的挂载残留（防止宿主 /dev 被灌进 img）
-#    4) 删除构建期专用的 qemu-aarch64-static
-#    5) 调用 build/mk-image.sh 并处理 e2fsck 返回码陷阱
+#  入口只做容器环境自检（root / 仓库挂载），随后交给 build/build-all.sh：
+#    1) rootfs 构建 -> build/rootfs.img -> build/update.img（emmc）
+#    2) 预检、物料识别/切换、挂载清理、e2fsck 收尾、校验与报告均由 build-all.sh 负责
 # -----------------------------------------------------------------------------
 COPY build/docker/entrypoint.sh /usr/local/bin/entrypoint.sh
 RUN chmod +x /usr/local/bin/entrypoint.sh

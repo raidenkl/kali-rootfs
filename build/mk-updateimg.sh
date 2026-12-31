@@ -10,6 +10,7 @@
 #   build/rootfs.img            由 build/mk-image.sh 生成
 #   build/firmware/{MiniLoaderAll.bin,uboot.img,boot.img}   见 build/firmware/README.md
 #   tools/pack/{afptool,rkImageMaker}                       x86_64 静态二进制
+#                                                           (arm64 主机由 qemu-x86_64-static 模拟执行)
 #
 # 流程(与 LubanCat_SDK 的 mk-updateimg.sh 一致):
 #   afptool -pack   : 按 package-file 把各固件打成 AFP 容器 update.raw.img
@@ -40,6 +41,24 @@ case "$CHIP" in
 	rk356x | rk3576 | rk3588) ;;
 	*) echo "Error: unknown chip '$CHIP'"; usage ;;
 esac
+
+# afptool / rkImageMaker 是官方 x86_64 静态二进制。在 arm64 主机上：
+#   - 内核注册了 binfmt_misc(qemu-x86_64) 时可直接执行；
+#   - 否则用 qemu-x86_64-static 显式前缀运行（应对 CONFIG_BINFMT_MISC=n 的板级内核，
+#     例如 LubanCat 的 6.1.99-rk3588/rk3576，以及 arm64 Docker 容器）。
+PACK_EMU=()
+if [ "$(uname -m)" != "x86_64" ]; then
+	if ! "$PACK_TOOL/afptool" >/dev/null 2>&1; then
+		QEMU_BIN="$(command -v qemu-x86_64-static || command -v qemu-x86_64 || true)"
+		if [ -z "$QEMU_BIN" ]; then
+			echo "Error: 当前主机 $(uname -m) 无法执行 x86_64 的 afptool/rkImageMaker" >&2
+			echo "       请安装 qemu-user（apt install qemu-user），或改用 x86_64 主机/CI 执行打包" >&2
+			exit 1
+		fi
+		PACK_EMU=("$QEMU_BIN")
+		echo "Notice: $(uname -m) 主机，使用 $QEMU_BIN 运行 x86_64 打包工具"
+	fi
+fi
 
 [ -f "$PARAM" ] || { echo "Error: parameter not found: $PARAM"; exit 1; }
 
@@ -91,8 +110,8 @@ cd "$OUT_DIR"
 TAG="RK$(hexdump -s 21 -n 4 -e '4 "%c"' MiniLoaderAll.bin | rev)"
 echo "Loader tag: $TAG"
 
-"$PACK_TOOL/afptool" -pack ./ update.raw.img
-"$PACK_TOOL/rkImageMaker" -"$TAG" MiniLoaderAll.bin \
+"${PACK_EMU[@]}" "$PACK_TOOL/afptool" -pack ./ update.raw.img
+"${PACK_EMU[@]}" "$PACK_TOOL/rkImageMaker" -"$TAG" MiniLoaderAll.bin \
 	update.raw.img "$TARGET" -os_type:androidos -storage:"$STORAGE"
 
 rm -f update.raw.img

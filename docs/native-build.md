@@ -68,6 +68,25 @@ arm64 主机是原生执行，**不需要** qemu，也不需要 binfmt。
 
 ## 3. 构建
 
+### 3.0 一键脚本（x86_64 构建机）
+
+在 x86_64 构建机上可以直接用 `build/build-all.sh` 一次完成 rootfs 构建、`rootfs.img` 与
+`update.img` 打包（默认增量 rootfs、storage 固定 emmc）：
+
+```bash
+sudo bash build/build-all.sh                       # 自动识别 SoC，终端交互选择 GPU/MEDIA
+sudo bash build/build-all.sh --gpu-stack libmali --media-stack all
+sudo SOC=rk3588 bash build/build-all.sh --gpu-stack both --media-stack all
+sudo bash build/build-all.sh --dry-run --gpu-stack both --media-stack all
+```
+
+脚本会读取 `build/firmware/` 与 `overlay/usr/local/linux-image.deb` 自动识别 SoC
+（`linux-image.deb` / `boot.img` / loader 芯片标识三路校验），也支持按 SoC 归档后
+通过 `SOC=...` 自动切换物料；日志写到 `build/logs/`，报告写 `build/build-report.txt`。
+详细方案见 [build-and-pack-plan.md](build-and-pack-plan.md)。
+
+### 3.1 分步执行
+
 ```bash
 # 1) 生成 rootfs 目录树（约 40~90 分钟，视网络）
 sudo bash scripts/build-rootfs.sh

@@ -3,14 +3,22 @@
 把原本要求「宿主机是 kali linux + root 权限 + 手工装 20 多个依赖」的裸机流程，
 收敛成一个容器化的一键构建。
 
-**核心思路：Docker 只提供环境，构建逻辑仍由仓库里的原脚本负责。**
+**核心思路：Docker 只提供环境，构建编排交给仓库统一的 `build/build-all.sh`。**
+
+容器入口 `entrypoint.sh` 只检查 root / 仓库挂载，然后执行 `build/build-all.sh`：
+一次完成 rootfs 构建 → `rootfs.img` → `update.img`（emmc）。x86_64 与 arm64 容器都走同一条路径；
+arm64 容器由 Dockerfile 安装 `qemu-user` 并提供 `qemu-x86_64-static` 来运行 x86_64 的
+`afptool`/`rkImageMaker`（不依赖板级内核的 binfmt_misc）。update.img 的尾部 MD5 校验默认关闭，
+需要时加 `VERIFY_MD5=1`。
 
 ```
 ┌─────────────────────────────────────────────────────┐
 │  容器 = 装好依赖的 kali-rolling 环境                  │
 │                                                      │
-│   scripts/build-rootfs.sh  →  build/rootfs/          │
-│   build/mk-image.sh        →  build/rootfs.img       │
+│   build/build-all.sh       →  统一编排               │
+│     ├─ scripts/build-rootfs.sh → build/rootfs/       │
+│     ├─ build/mk-image.sh       → build/rootfs.img    │
+│     └─ build/mk-updateimg.sh   → build/update.img    │
 │                                                      │
 │   仓库通过 -v 挂载，产物零拷贝直接落宿主磁盘           │
 └─────────────────────────────────────────────────────┘
@@ -61,7 +69,7 @@ cat /proc/sys/fs/binfmt_misc/qemu-aarch64
 | 宿主架构 | `/usr/bin/qemu-aarch64-static` | 走哪条路 | 需要 binfmt？ |
 |---|---|---|---|
 | x86_64 | 由 Dockerfile/entrypoint 补建 | `debootstrap --foreign` + chroot | **是** |
-| arm64 | 不存在（不装 qemu，原生执行） | 原生 `debootstrap` | **否** |
+| arm64 | 不存在（不能创建，否则误走交叉分支） | 原生 `debootstrap`；另装 `qemu-user` 模拟 x86_64 打包工具 | **否** |
 
 `entrypoint.sh` 会按**容器自身架构**（`uname -m`）判断，只在交叉构建时才要求 binfmt。
 
